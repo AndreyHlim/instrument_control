@@ -374,9 +374,6 @@ class PlotActionsMixin:
 
     def _load_screen_file(self, path: str) -> None:
         """Загрузить снимок path на основной график."""
-        # path, _ = QFileDialog.getOpenFileName(
-        #     self, 'Открыть данные экрана',
-        #     self.work_dir(), 'JSON (*.json)')
         if not path:
             return
         try:
