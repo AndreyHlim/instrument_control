@@ -8,7 +8,11 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPainter,
 from PyQt6.QtWidgets import QGraphicsObject
 
 from constants import MARKER_TRACES, TRACE_OFF, TRACE_ON
-from gui.styles import PLOT_LABEL_FONT_FAMILY, Style
+from gui.styles import (MARKER_LABEL_FONT_SIZE, MARKER_LABEL_H,
+                        MARKER_LABEL_TIP, MARKER_LABEL_W, MARKER_LABEL_Z,
+                        MARKER_LEGEND_COL_GAP, MARKER_LEGEND_OFF_X,
+                        MARKER_LEGEND_OFF_Y, MARKER_LINE_WIDTH,
+                        PLOT_LABEL_FONT_FAMILY, Style)
 
 
 class MarkerLabelItem(QGraphicsObject):
@@ -22,7 +26,8 @@ class MarkerLabelItem(QGraphicsObject):
     drag_started = pyqtSignal()
     drag_moved = pyqtSignal(float)      # X в координатах данных
 
-    W, H, TIP = 24.0, 15.0, 9.0        # ширина, высота, остриё
+    #               ширина,       высота,         остриё
+    W, H, TIP = MARKER_LABEL_W, MARKER_LABEL_H, MARKER_LABEL_TIP
 
     def __init__(self, text: str, color: str, vb):
         super().__init__()
@@ -31,11 +36,11 @@ class MarkerLabelItem(QGraphicsObject):
         self._vb = vb
         self._drag = False
         self._font = QFont(PLOT_LABEL_FONT_FAMILY)
-        self._font.setPointSizeF(9)
+        self._font.setPointSizeF(MARKER_LABEL_FONT_SIZE)
         self._font.setBold(True)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setAcceptHoverEvents(True)
-        self.setZValue(20)      # поверх сетки и трасс
+        self.setZValue(MARKER_LABEL_Z)
 
     def boundingRect(self) -> QRectF:
         return QRectF(-2, -2, self.W + 4, self.H + self.TIP + 4)
@@ -53,7 +58,7 @@ class MarkerLabelItem(QGraphicsObject):
         p.setPen(Qt.PenStyle.NoPen)
         p.fillPath(path, QBrush(QColor(self._color)))
         p.setFont(self._font)
-        p.setPen(QPen(QColor('#ffffff')))
+        p.setPen(QPen(QColor(Style.MARKER_LABEL_TEXT_COLOR)))
         p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter,
                    self._text)
 
@@ -257,7 +262,8 @@ class MarkersMixin:
         entry = self._marker_entries[num]
         line = pg.InfiniteLine(
             angle=90, movable=False,
-            pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DashLine))
+            pen=pg.mkPen(color, width=MARKER_LINE_WIDTH,
+                         style=Qt.PenStyle.DashLine))
         self.plotWidget.addItem(line)
         vb = self.plotWidget.getPlotItem().getViewBox()
         label = MarkerLabelItem(f'М{num}', color, vb)
@@ -401,8 +407,9 @@ class MarkersMixin:
 
         Основная трасса — кэш кадра. Доп. трассы: On-буфер лежит на
         кадровой сетке, Hold-буфер — на своей, замороженной вместе с
-        уровнями (entry['freqs']); при несовпадении с кадровой она
-        приоритетнее. None/None — данных или согласованной пары нет.
+        уровнями (entry['freqs']); она приоритетнее кадра, в том числе
+        когда кадра нет вовсе (снимок с выключенной основной трассой).
+        None/None — данных или согласованной пары нет.
         """
         freqs = getattr(self, '_last_freqs', None)
         if trace_idx == 1:
@@ -412,8 +419,9 @@ class MarkersMixin:
             entry = acc.get(trace_idx - 1) if acc else None
             levels = entry.get('arr') if entry else None
             own = entry.get('freqs') if entry else None
-            # Hold-буфер со своей сеткой: она приоритетнее кадра
-            if own is not None and freqs is not None and own != freqs:
+            # Сетка буфера приоритетнее: при несовпадении с кадровой
+            # И при пустом кадре — единственный источник X
+            if own is not None and (freqs is None or own != freqs):
                 freqs = own
         if freqs is None or levels is None or len(freqs) != len(levels):
             return None, None
@@ -594,9 +602,11 @@ class MarkersMixin:
             return
         vb = self.plotWidget.getPlotItem().getViewBox()
         rect = vb.sceneBoundingRect()
-        x, y = rect.left() + 8, rect.top() + 4
+        x = rect.left() + MARKER_LEGEND_OFF_X
+        y = rect.top() + MARKER_LEGEND_OFF_Y
         name_it.setPos(x, y)
-        self._markers_legend_val.setPos(x + self._legend_name_w + 6.0, y)
+        self._markers_legend_val.setPos(
+            x + self._legend_name_w + MARKER_LEGEND_COL_GAP, y)
 
     def _acc_trace_info(self, idx: int) -> tuple:
         """(enabled, color, arr, freqs) доп. трассы: idx 0 — трасса 1.
