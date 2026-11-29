@@ -3,6 +3,9 @@
 Единая точка правды по цветам, размерам и QSS-стилям. Блоки:
 рамки/заголовки секций, цвета контролов, геометрия, шрифты,
 настройки графика, функции стиля, шевроны SVG, словарь QSS-стилей.
+
+«механизм тем»: палитра выбирается при импорте,
+смена на ходу потребует перегенерации QSS и SVG
 """
 import tempfile
 from enum import StrEnum
@@ -10,25 +13,61 @@ from pathlib import Path
 
 from function import resource_path
 
+# --- Тема ----------------------------------------------------------------
+
+light_theme = True          # False — тёмная (палитра ниже, пока заглушка)
+
+_COLORS_LIGHT = {
+    'color_bg': '#ffffff',
+    'disabled_bg': '#c4c4c4',
+    'disabled_fg': '#777777',
+    'ctrl_enable_text': '#000000',
+    'border_ctrl': '#ababab',
+    'ctrl_hover_bg': '#bbbbbb',
+    'ctrl_pressed_bg': '#d0d0d0',
+    'select_bg': '#3399ff',
+    'ctrl_alert': '#cc0000',
+    'border': '#777777',
+    'header_color': '#2c3e50',
+    'header_bg': '#e8eef5',
+    'header_hover_bg': '#d0d1d3',
+    'plot_label_color': '#000000',
+    # --- Полотно графика: трассы, маркеры, метки ---
+    'plot_errors': '#ff0000',       # UNCAL, OVLD, ... — индикация ошибок
+    'plot_background': 'palette',   # фон полотна ('palette' — системный)
+    'main_trace': '#5353fd',        # основной график трассы
+    'acc_trace_1': '#d9822b',       # кривая доп. трассы 1
+    'acc_trace_2': '#4aa52f',       # кривая доп. трассы 2
+    'marker_1': '#b83dc4',          # маркер М1
+    'marker_2': '#00a0a0',          # маркер М2
+    'marker_label_text': '#ffffff',  # текст ярлычка маркера
+    'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
+}
+
+_COLORS_DARK = {}   # заглушка для будущего этапа
+
+if not light_theme:
+    raise NotImplementedError(
+        'Тёмная тема не готова: _COLORS_DARK не заполнена')
+C = _COLORS_LIGHT if light_theme else _COLORS_DARK
+
+# --- Синонимы: прежние имена, значения из палитры ------------------------
 # --- Рамки и заголовки секций ------------------------------------------
-
 FRAME_RADIUS = 0
-BORDER_COLOR = '#777777'      # рамки-хайлайты заголовков секций
-HEADER_COLOR = '#2c3e50'      # цвет заголовков секций
-HEADER_BG = '#e8eef5'         # фон полосы заголовка
-HEADER_HOVER_BG = '#d0d1d3'   # фон полосы при наведении
-
+BORDER_COLOR = C['border']              # рамки-хайлайты заголовков секций
+HEADER_COLOR = C['header_color']        # цвет заголовков секций
+HEADER_BG = C['header_bg']              # фон полосы заголовка
+HEADER_HOVER_BG = C['header_hover_bg']  # фон полосы при наведении
 # --- Цвета контролов ----------------------------------------------------
-
-COLOR_BG = '#ffffff'          # фон полей ввода / комбобоксов
-DISABLED_BG = '#c4c4c4'       # фон выключенных контролов
-DISABLED_FG = '#777777'       # текст выключенных контролов
-CTRL_ENABLE_TEXT = '#000000'  # текст активных контролов
-BORDER_CTRL_COLOR = '#ababab'   # рамки полей, кнопок, комбобоксов
-CTRL_HOVER_BG = '#bbbbbb'     # фон кнопок под курсором
-CTRL_PRESSED_BG = '#d0d0d0'   # фон нажатых кнопок
-SELECT_COLOR_BG = '#3399ff'   # выделение текста/элементов списков
-CTRL_ALERT_COLOR = '#cc0000'  # сигнальный текст (дефолтная рабочая папка)
+COLOR_BG = C['color_bg']                    # фон полей ввода / комбобоксов
+DISABLED_BG = C['disabled_bg']              # фон выключенных контролов
+DISABLED_FG = C['disabled_fg']              # текст выключенных контролов
+CTRL_ENABLE_TEXT = C['ctrl_enable_text']    # текст активных контролов
+BORDER_CTRL_COLOR = C['border_ctrl']        # рамки полей, кнопок, комбобоксов
+CTRL_HOVER_BG = C['ctrl_hover_bg']          # фон кнопок под курсором
+CTRL_PRESSED_BG = C['ctrl_pressed_bg']      # фон нажатых кнопок
+SELECT_COLOR_BG = C['select_bg']            # выделение текста/элементов
+CTRL_ALERT_COLOR = C['ctrl_alert']          # сигнал (дефолтная рабочая папка)
 
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 
@@ -377,16 +416,16 @@ class Style(StrEnum):
 
     # --- Цвета трасс, маркеров, подсветки ----------------------------------
 
-    MAIN_TRACE_COLOR = "#5353fd"    # основной график трассы
-    ACC_TRACE_COLOR_1 = '#d9822b'   # кривая доп. трассы 1
-    ACC_TRACE_COLOR_2 = '#4aa52f'   # кривая доп. трассы 2
-    MARKER_COLOR_1 = "#b83dc4"      # маркер М1
-    MARKER_COLOR_2 = "#00a0a0"      # маркер М2
-    MARKER_LABEL_TEXT_COLOR = '#ffffff'   # текст ярлычка маркера
-    M1_ROW_HIGHLIGHT = '#fff9c4'    # подсветка измеряемой строки таблицы
+    MAIN_TRACE_COLOR = C['main_trace']
+    ACC_TRACE_COLOR_1 = C['acc_trace_1']
+    ACC_TRACE_COLOR_2 = C['acc_trace_2']
+    MARKER_COLOR_1 = C['marker_1']
+    MARKER_COLOR_2 = C['marker_2']
+    MARKER_LABEL_TEXT_COLOR = C['marker_label_text']
+    M1_ROW_HIGHLIGHT = C['m1_row_highlight']
 
     # --- Цвета меток графика ------------------------------------------------
 
-    PLOT_LABEL_COLOR = CTRL_ENABLE_TEXT     # метки CF/Span/Div/RBW-VBW
-    PLOT_ERRORS_LABEL_COLOR = "#ff0000"   # UNCAL, OVLD, ... — индикация ошибок
-    PLOT_BACKGROUND = 'palette'
+    PLOT_LABEL_COLOR = C['plot_label_color']
+    PLOT_ERRORS_LABEL_COLOR = C['plot_errors']
+    PLOT_BACKGROUND = C['plot_background']
