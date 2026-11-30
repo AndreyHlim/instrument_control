@@ -349,9 +349,11 @@ class PlotMixin:
     def _update_pa_tran_label(self) -> None:
         """Пересобрать легенду предусилителя и калибровки.
 
-        PA показывается только при включённом предусилителе (текст
-        'Off' скрывает строку). Калибровка — при выбранной таблице;
-        красным, если её диапазон не покрывает окно основного графика.
+        PA показывается только при включённом предусилителе. Калибровка
+        красится сигнальным цветом, если её диапазон не покрывает
+        ВИДИМУЮ область графика (viewRange, а не кэш окна прибора:
+        панорамирование меняет вид, но не кэш — без прибора он вообще
+        не обновится после загрузки снимка).
         """
         parts = []
         if self._current_preamp not in (None, '', 'Off'):
@@ -363,9 +365,9 @@ class PlotMixin:
         if name not in (None, '', 'Не выбрана (0 дБ)'):
             color = Style.PLOT_LABEL_COLOR
             rng = self._current_tran_range
-            x_min, x_max = self._current_x_min, self._current_x_max
-            if rng is None or (x_min is not None
-                               and (rng[0] > x_min or rng[1] < x_max)):
+            vb = self.plotWidget.getPlotItem().getViewBox()
+            x_min, x_max = vb.viewRange()[0]
+            if rng is None or (rng[0] > x_min or rng[1] < x_max):
                 color = Style.PLOT_ERRORS_LABEL_COLOR
             parts.append(f'<span style="color:{color};">{name}</span>')
 

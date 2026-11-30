@@ -184,7 +184,7 @@ class PlotActionsMixin:
                 'trc': MARKER_TRACES[entry.get('trace_idx', 1) - 1],
                 'freq': self._round_hz(entry.get('freq')),
             }
-
+        tran_range = getattr(self, '_current_tran_range', None)
         return {
             'freq_start': self._round_hz(self._current_x_min),
             'freq_stop': self._round_hz(self._current_x_max),
@@ -201,6 +201,13 @@ class PlotActionsMixin:
             'amp_unit': self._current_amp_unit,
             'freqs': freqs,
             'levels': levels,
+            # Легенда PA/калибровки: значения из кэша легенды графика
+            'preamp': getattr(self, '_current_preamp', None),
+            'tran_name': getattr(self, '_current_tran_name', None),
+            'tran_start_hz': (self._round_hz(tran_range[0])
+                              if tran_range else None),
+            'tran_stop_hz': (self._round_hz(tran_range[1])
+                             if tran_range else None),
         }
 
     def _acc_kind_text(self, num: int) -> str:
@@ -453,6 +460,18 @@ class PlotActionsMixin:
         self._main_trace_det = t0.get('trc_det')
         self._main_trace_acc = t0.get('trc_acc')
 
+        # --- Легенда PA/калибровки из снимка ---
+        # Отсутствующие ключи (старые снимки) дают None: легенда
+        # честно покажет пустоту, а не выдуманное состояние
+        self._current_preamp = p.get('preamp')
+        self._current_tran_name = p.get('tran_name')
+        tr_start = p.get('tran_start_hz')
+        tr_stop = p.get('tran_stop_hz')
+        self._current_tran_range = (
+            (tr_start, tr_stop)
+            if tr_start is not None and tr_stop is not None else None)
+        self._update_pa_tran_label()
+
         # --- Основная трасса: кривая и кэш ---
         data0 = p.get('trc_0_data') or []
         freqs = [row[0] for row in data0] or None
@@ -589,6 +608,10 @@ class PlotActionsMixin:
             'ref_lvl': d['ref_lvl'],
             'ampl_unit': d['amp_unit'],
             'range': d['range'],
+            'preamp': d['preamp'],
+            'tran_name': d['tran_name'],
+            'tran_start_hz': d['tran_start_hz'],
+            'tran_stop_hz': d['tran_stop_hz'],
         }
         for key, (f_arr, v_arr) in (
                 ('trc_0_data', (d['freqs'], d['levels'])),
