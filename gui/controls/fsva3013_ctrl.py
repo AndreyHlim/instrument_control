@@ -105,22 +105,28 @@ SECTION_FREQ = [
                 "stretch": 4,
                 "style": Style.LBL_BORDER,
             },
-            {
-                'type': 'label',
-                'key': 'lbl_step',
-                'text': 'Шаг',
-                "stretch": 1,
-            },
+        ],
+    },
+    {
+        "label": "Шаг",
+        "widgets": [
             {
                 "type": "freq_edit",
                 "key": "tb_cfstep",
-                "stretch": 3,
+                "stretch": 2,
                 "style": Style.LBL_BORDER,
             },
             {
                 'type': 'button',
                 "key": "but_stepcf_set_span",
                 "text": "=Span",
+                "stretch": 2,
+                "style": Style.BUT_SPAN_TO_STEPCF,
+            },
+            {
+                'type': 'button',
+                "key": "but_stepcf_set_cf",
+                "text": "=Fц",
                 "stretch": 2,
                 "style": Style.VAL_CFSTEP_TO_SPAN,
             },

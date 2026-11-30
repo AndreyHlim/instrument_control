@@ -53,10 +53,10 @@ class ControlsMixin:
         self.label_center = self.sec_freq.widgets['label_center']
         self.but_cf_down = self.sec_freq.widgets['but_cf_down']
         self.but_cf_up = self.sec_freq.widgets['but_cf_up']
+        self.but_stepcf_set_cf = self.sec_freq.widgets['but_stepcf_set_cf']
         # CF STEP
         self.tb_cfstep = self.sec_freq.widgets['tb_cfstep']
         self.but_stepcf_set_span = self.sec_freq.widgets['but_stepcf_set_span']
-        self.lbl_step = self.sec_freq.widgets['lbl_step']
 
         # REF LEVEL
         self.label_reflevel = self.sec_ampl.widgets['label_reflevel']
@@ -132,7 +132,7 @@ class ControlsMixin:
             self.but_span_set_div2, self.but_span_set_mul2,
             self.freq_start, self.freq_stop, self.lbl_stop,
             self.but_cf_down, self.label_center, self.but_cf_up,
-            self.tb_cfstep, self.but_stepcf_set_span, self.lbl_step,
+            self.tb_cfstep, self.but_stepcf_set_span, self.but_stepcf_set_cf,
             # управление амплитудой
             self.label_reflevel, self.amp_unit, self.label_range,
             self.combo_preamp, self.label_atten, self.lbl_range,
@@ -197,6 +197,12 @@ class ControlsMixin:
     def on_stepcf_set_span(self) -> None:
         """Установить шаг CF равным текущему span."""
         val = self._freq_text_to_hz(self.label_span)
+        if val is not None and val > 0:
+            self._send_cmd(f'cfstep_set:{val:.0f}')
+
+    def on_stepcf_set_cf(self) -> None:
+        """Установить шаг CF равным центральной частоте."""
+        val = self._freq_text_to_hz(self.label_center)
         if val is not None and val > 0:
             self._send_cmd(f'cfstep_set:{val:.0f}')
     # -------------------------------------------------------------------------

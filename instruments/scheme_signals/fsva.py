@@ -62,6 +62,7 @@ def callbacks_map_fsva(form: QMainWindow, ctrl: str):
             'freq_stop': lambda hz: form._send_cmd(f'set_freq_stop:{hz:.0f}'),
             'but_span_set_stepcf': form.on_span_set_stepcf,
             'but_stepcf_set_span': form.on_stepcf_set_span,
+            'but_stepcf_set_cf': form.on_stepcf_set_cf,
             'but_span_set_div2': form.on_span_half,
             'but_span_set_mul2': form.on_span_double,
         },
