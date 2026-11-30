@@ -11,8 +11,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
                              QSizePolicy, QSpinBox, QTableWidget,
                              QTableWidgetItem, QVBoxLayout)
 
-from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, TRACE_ACC, TRACE_HOLD,
-                       TRACE_OFF, TRACE_ON)
+from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, M1_CLOSE_FREQ_VBW_MULT,
+                       TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON)
 from gui.controls.methods.method_1 import SECTION_M1_BOTTOM
 from gui.styles import (M1_ROW_H, M1_SEARCH_DIALOG_MIN_H,
                         M1_SEARCH_DIALOG_MIN_W, Style)
@@ -415,8 +415,31 @@ class Method1Mixin:
         t.setCurrentCell(idx, 0)
         t.selectRow(idx)
 
+    def _m1_near_freq(self, freq_mhz: float) -> tuple[float, float] | None:
+        """Ближайшая существующая частота в пределах M1_CLOSE_FREQ_VBW_MULT
+        × VBW; None — близкой нет либо VBW не определена.
+
+        VBW — кэш _vbw_hz (кадры прибора и загруженные снимки),
+        метка label_vbw — только запасной источник: при снимке она
+        не заполняется, и разбор текста вернул бы None.
+        """
+        vbw_hz = getattr(self, '_vbw_hz', None)
+        if vbw_hz is None:
+            vbw_hz = self._freq_text_to_hz(self.label_vbw)
+        if vbw_hz is None:
+            return None
+        thr_mhz = vbw_hz * M1_CLOSE_FREQ_VBW_MULT / 1e6
+        i = bisect_left(self._m1_freqs, freq_mhz)
+        best: tuple[float, float] | None = None   # (diff, сосед)
+        for j in (i - 1, i):
+            if 0 <= j < len(self._m1_freqs):
+                diff = abs(self._m1_freqs[j] - freq_mhz)
+                if diff < thr_mhz and (best is None or diff < best[0]):
+                    best = (diff, self._m1_freqs[j])
+        return None if best is None else best
+
     def _m1_try_add(self, freq_hz: float, usn: str = '', un: str = '') -> bool:
-        """Добавить частоту (Гц) с проверкой дубликата; выделить строку."""
+        """Добавить частоту (Гц) с проверками дубликата и близости."""
         freq_mhz = freq_hz / 1e6
         if self._m1_find(freq_mhz) is not None:
             QMessageBox.information(
@@ -424,6 +447,17 @@ class Method1Mixin:
                 f'Частота {self._m1_fmt_mhz(freq_mhz)} МГц '
                 f'уже есть в таблице.')
             return False
+        near = self._m1_near_freq(freq_mhz)
+        if near is not None:
+            diff_mhz, neighbor = near
+            ans = QMessageBox.question(
+                self, 'Метод измерений 1',
+                f'Есть очень близкая частота '
+                f'{self._m1_fmt_mhz(neighbor)} МГц\n'
+                f'(разница {self._format_freq(diff_mhz * 1e6)}).\n\n'
+                'Добавить всё равно?')
+            if ans is not QMessageBox.StandardButton.Yes:
+                return False
         idx = self._m1_add_row(freq_mhz, usn, un)
         self._m1_select_row(idx)
         return True

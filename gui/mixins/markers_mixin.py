@@ -426,35 +426,51 @@ class MarkersMixin:
             return None, None
         return freqs, levels
 
-    def _find_peak_freq(self, num: int) -> float | None:
-        trace_idx = self._marker_entries[num]['trace_idx']
+    def _trace_data_visible(self, trace_idx: int):
+        """(freqs, levels) источника пика, срезанные видимой областью X.
+
+        Видимая область — текущая viewRange ViewBox, а не окно прибора:
+        маркеры ищут пики в том, что видно на экране (зум/пан
+        учитываются автоматически). Данных нет или окно смотрит мимо
+        трассы — (None, None).
+        """
         freqs, levels = self._trace_data_for_peak(trace_idx)
         if freqs is None or levels is None or len(levels) == 0:
+            return None, None
+        fa = np.asarray(freqs, dtype=float)
+        la = np.asarray(levels, dtype=float)
+        if fa[0] > fa[-1]:               # searchsorted требует возрастания X
+            fa, la = fa[::-1], la[::-1]
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        (x_min, x_max), _ = vb.viewRange()
+        lo = np.searchsorted(fa, x_min, side='left')
+        hi = np.searchsorted(fa, x_max, side='right')
+        if hi <= lo:
+            return None, None
+        return fa[lo:hi], la[lo:hi]
+
+    def _find_peak_freq(self, num: int) -> float | None:
+        trace_idx = self._marker_entries[num]['trace_idx']
+        freqs, levels = self._trace_data_visible(trace_idx)
+        if freqs is None or levels is None or len(levels) == 0:
             return None
-        levels = np.asarray(levels, dtype=float)
         if not np.isfinite(levels).any():
             return None
         return float(freqs[int(np.nanargmax(levels))])
 
     def _find_next_peak_freq(self, num: int) -> float | None:
-        """Частота следующего пика вниз по амплитуде.
-
-        Собираются все локальные максимумы трассы; текущим считается
-        ближайший к положению маркера, а результатом — самый высокий
-        пик с амплитудой строго ниже его. При отсутствии текущего
-        положения ведёт себя как Peak (максимальный пик).
-        """
+        """Частота следующего пика вниз по амплитуде (в видимой области)."""
         trace_idx = self._marker_entries[num]['trace_idx']
-        freqs, levels = self._trace_data_for_peak(trace_idx)
+        freqs, levels = self._trace_data_visible(trace_idx)
         if freqs is None or levels is None or len(levels) < 3:
             return None
-        freqs = np.asarray(freqs, dtype=float)
         levels = np.asarray(levels, dtype=float)
         if not np.isfinite(levels).any():
             return None
 
-        # Локальные максимумы: точка не ниже соседей слева и выше справа
-        # (>=/> — чтобы плато не зацикливались)
+        # Локальные максимумы внутри среза: первый и последний элементы
+        # среза исключены (idx от 1 до len-2) — краевые точки не становятся
+        # ложными «пиками» из-за срезанного соседа за границей окна
         idx = np.arange(1, len(levels) - 1)
         mask = (
             (levels[idx] >= levels[idx - 1])
@@ -465,15 +481,11 @@ class MarkersMixin:
 
         cur = self._marker_entries[num]['freq']
         if cur is None:
-            # Нет текущего положения — ведём на самый высокий пик
             best = peaks[int(np.argmax(levels[peaks]))]
             return float(freqs[best])
 
-        # Ближайший к маркеру локальный максимум — «текущий пик»
         nearest = peaks[int(np.argmin(np.abs(freqs[peaks] - cur)))]
         cur_lvl = levels[nearest]
-
-        # Самый высокий пик строго ниже текущего
         lower = peaks[levels[peaks] < cur_lvl]
         if len(lower) == 0:
             return None

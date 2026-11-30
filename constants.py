@@ -67,3 +67,7 @@ TRACE_OFF, TRACE_ON, TRACE_HOLD = TRACE_MODES
 MARKER_TRACES = ['Основная трасса', 'Трасса 1', 'Трасса 2']
 
 DEFAULT_PATH = r"D:\Results"
+
+# Метод измерений 1: предупреждение о близких частотах при добавлении.
+# Порог близости — доля от текущей VBW (полоса разрешения по видео)
+M1_CLOSE_FREQ_VBW_MULT = 10
