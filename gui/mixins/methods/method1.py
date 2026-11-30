@@ -226,7 +226,7 @@ class _M1SearchDialog(QDialog):
             self.btn_step.setEnabled(False)
 
     def _copy(self) -> None:
-        """Скопировать в буфер значение Ft в Гц (целое число)."""
+        """Скопировать в буфер значение Ft."""
         if self._result is None:
             return
         result = f'{self._result[0]:.6f}'
@@ -332,6 +332,9 @@ class Method1Mixin:
             ('m1_sel_only', 'Измерять только выделенные в таблице частоты'),
             ('m1_screens', 'Сохранять скриншот при измерении'),
             ('m1_accum', 'Количество накоплений трассы при измерении'),
+            ('tb_ft', 'Тактовая частота: результат расчёта или ручной ввод'),
+            ('m1_harmonic', 'Перестроить анализатор на гармонику N'),
+            ('m1_ft_copy', 'Скопировать тактовую частоту в буфер обмена'),
         ):
             w[key].setToolTip(tip)
         w['m1_open'].clicked.connect(self._m1_open_clicked)
@@ -344,7 +347,30 @@ class Method1Mixin:
         w['m1_s'].clicked.connect(self._m1_s_clicked)
         w['m1_n'].clicked.connect(self._m1_n_clicked)
         w['m1_stop'].clicked.connect(self._m1_stop_clicked)
+
         self._m1_btn_delta = w['m1_add_df']
+        self.tb_ft = w['tb_ft']
+        self.tb_ft.freq_accepted.connect(self._m1_ft_accepted)
+        self.m1_harmonic = w['m1_harmonic']
+        self.m1_ft_copy = w['m1_ft_copy']
+        self.m1_ft_copy.setEnabled(False)
+        self.m1_harmonic.valueChanged.connect(self._m1_harmonic_changed)
+        self.m1_ft_copy.clicked.connect(self._m1_ft_copy_clicked)
+
+    def _m1_ft_accepted(self, hz: float) -> None:
+        """Подтверждённый ввод тактовой: нормализовать текст в поле.
+
+        FreqLineEdit уже отдал значение в Гц; задача — показать его
+        в стандартной форме с размерностью (как label_center) и
+        разрешить копирование. Прибору ничего не шлём: новое Ft
+        применит спинбокс гармоники при следующей смене N.
+        """
+        self._m1_set_ft(hz)
+
+    def _m1_set_ft(self, hz: float) -> None:
+        """Занести тактовую частоту (Гц) в tb_ft с размерностью."""
+        self.tb_ft.setText(self._format_freq(hz))
+        self.m1_ft_copy.setEnabled(True)
 
     def _m1_refresh_unit(self, *_args) -> None:
         """Заголовки колонок 2/3 — по кэшу _current_amp_unit.
@@ -364,6 +390,12 @@ class Method1Mixin:
             unit = combo.currentText().strip() if combo is not None else ''
         self._m1_table.setHorizontalHeaderLabels(
             ['Частота, МГц', f'Usn, {unit or "дБм"}', f'Un, {unit or "дБм"}'])
+
+    def _m1_ft_copy_clicked(self) -> None:
+        """Скопировать содержимое tb_ft (с размерностью) в буфер обмена."""
+        hz = self._freq_text_to_hz(self.tb_ft)
+        if hz:
+            QApplication.clipboard().setText(f'{hz/1e6:.6f}'.replace('.', ','))
 
     # --- Ядро таблицы: добавление, поиск, форматирование ------------------
 
@@ -502,6 +534,19 @@ class Method1Mixin:
         if f1 is None or f2 is None:
             return          # страховка: кнопка должна быть неактивна
         self._m1_try_add((f1 + f2) / 2)
+
+    def _m1_harmonic_changed(self, value: float) -> None:
+        """Спинбокс гармоники: перестроить прибор на N × Ft.
+
+        Работает только при подключённом анализаторе: без прибора
+        смена значения игнорируется молча — перестраивать нечего.
+        """
+        if getattr(self, '_trace_worker', None) is None:
+            return
+        ft_hz = self._freq_text_to_hz(self.tb_ft)
+        if ft_hz is None or ft_hz <= 0:
+            return
+        self._send_cmd(f'set_cf:{ft_hz * value:.0f}')
 
     def _m1_markers_state_changed(self) -> None:
         """Хук маркеров: +∆Fмрк активна только при обоих маркерах."""
@@ -704,7 +749,6 @@ class Method1Mixin:
                                 f'Файл не записан:\n{exc}')
             return
 
-    # --- Заглушки: действия будут описаны позже ---------------------------
     def _m1_search_clicked(self) -> None:
         """Посчитать тактовую: интерактивный диалог по частотам.
 
@@ -721,7 +765,12 @@ class Method1Mixin:
             freqs = sorted(self._m1_freqs[r] for r in sel_rows)
         else:
             freqs = sorted(self._m1_freqs)
-        _M1SearchDialog(self, freqs).exec()
+        dlg = _M1SearchDialog(self, freqs)
+        dlg.exec()
+        # Ft пишем только по «Ок»: пользователь подтвердил результат.
+        # Если нужно заносить и при отмене — уберите проверку exec()
+        if dlg._result is not None:
+            self._m1_set_ft(dlg._result[0] * 1e6)
 
     # --------- Измерения СИГНАЛОВ -----------------------
     def _m1_s_clicked(self) -> None:
@@ -1149,6 +1198,7 @@ class Method1Mixin:
         w = self.sec_method_1.widgets
         for key in ('m1_open', 'm1_save', 'm1_clear',
                     'm1_add_cf', 'm1_add_mrk', 'm1_add_df', 'm1_search',
+                    'm1_harmonic', 'm1_ft_copy',
                     'm1_s', 'm1_n', 'm1_accum',
                     'm1_sel_only', 'm1_screens', 'm1_det_s', 'm1_det_n',
                     'm1_acc_s', 'm1_acc_n'):
@@ -1157,6 +1207,9 @@ class Method1Mixin:
         # снятии замка возвращает штатную активность по состоянию
         self._set_markers_locked(locked)
         if not locked:
+            # кнопка "Скопировать"
+            self.m1_ft_copy.setEnabled(
+                self._freq_text_to_hz(self.tb_ft) is not None)
             # Зависимые кнопки: их активность определяется состоянием
             # (маркерами), а не снятием блокировки прогона
             self._m1_markers_state_changed()

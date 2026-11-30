@@ -32,6 +32,19 @@ SECTION_M1 = [
                 'icon': 'gui/icons/search.png', 'style': Style.BUT_SQUARE},
         ],
     },
+    {
+        'label': 'Ft:',
+        'type': 'hbox',
+        'items': [
+            {'type': 'freq_edit', 'text': '', 'key': 'tb_ft',
+             'style': Style.TEXT_BOX, 'stretch': 1},
+            {'type': 'label', 'key': 'm1_lbl_harmonic', 'text': 'Гармоника:'},
+            {'type': 'double', 'key': 'm1_harmonic', 'min': 1, 'max': 1000,
+             'decimals': 0, 'value': 1, 'style': Style.SPIN_BOX},
+            {'type': 'button', 'key': 'm1_ft_copy', 'text': 'Скопировать',
+             'style': Style.H_20, 'stretch': 1},
+        ]
+    }
 ]
 
 SECTION_M1_BOTTOM = [
