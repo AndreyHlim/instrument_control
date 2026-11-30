@@ -1,6 +1,7 @@
 import json
 import os
 from bisect import bisect_left
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor
@@ -418,12 +419,12 @@ class Method1Mixin:
     # --- Сохранение файла ---------------------------------------------------
 
     def _m1_save_clicked(self) -> None:
-        """Сохранить таблицу в TXT: заголовки + строки через \\t.
+        """Сохранить таблицу в TXT: строки через \\t (без шапки).
 
         Дробная часть — запятая (соглашение Excel/локали ru), в ячейках
         таблицы точка не трогается: конвертация только на этапе записи.
         Обратная загрузка понимает обе формы (_m1_parse_row заменяет
-        запятую на точку).
+        запятую на точку) и строки-заголовки старых файлов — тоже.
         """
         t = self._m1_table
         if t.rowCount() == 0:
@@ -444,8 +445,7 @@ class Method1Mixin:
             # запятых вне чисел в колонках 0–2 нет
             return cell.replace('.', ',')
 
-        unit = self.amp_unit.currentText().strip() or '—'
-        lines = ['\t'.join(('Частота, МГц', f'Usn, {unit}', f'Un, {unit}'))]
+        lines = []
         for r in range(t.rowCount()):
             lines.append('\t'.join(
                 comma(t.item(r, c).text()
@@ -508,6 +508,35 @@ class Method1Mixin:
                 self, 'Метод измерений 1',
                 f'Неизвестный метод накопления: {acc_text or "—"}')
             return
+
+        # Проверка покрытия частот диапазоном калибровки
+        in_calib = self._m1_rows_in_calib(rows)
+        if in_calib is not None and len(in_calib) < len(rows):
+            if not in_calib:
+                rng = self._current_tran_range
+                QMessageBox.warning(
+                    self, 'Метод измерений 1',
+                    'Ни одна из выбранных частот не лежит в диапазоне '
+                    f'применённой калибровки '
+                    f'({self._format_freq(rng[0])} … '
+                    f'{self._format_freq(rng[1])}).')
+                return
+            box = QMessageBox(self)
+            box.setWindowTitle('Метод измерений 1')
+            box.setText(
+                f'Не все выбранные частоты лежат в диапазоне применённой '
+                f'калибровки ({self._format_freq(self._current_tran_range[0])}'
+                f' … {self._format_freq(self._current_tran_range[1])}).\n\n'
+                f'В диапазоне: {len(in_calib)} из {len(rows)} частот.\n'
+                'Измерить только частоты в диапазоне?')
+            b_sub = box.addButton(
+                'Только в диапазоне', QMessageBox.ButtonRole.AcceptRole)
+            box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is not b_sub:
+                return
+            rows = in_calib
+
         if not self._m1_confirm(kind):
             return
         self._results_expand()
@@ -614,6 +643,20 @@ class Method1Mixin:
         span_hz = self._freq_text_to_hz(self.label_span)
         span_str = self._format_freq(span_hz) if span_hz is not None else '—'
         acc_text = w[cfg['acc_key']].currentText().strip()
+        # Строка про частоты — по чекбоксу Select
+        freqs_str = ('только выделенные'
+                     if w['m1_sel_only'].isChecked() else 'вся таблица')
+        # Рабочая папка — только когда измерение сохраняет скриншоты;
+        # показываем хвост пути: имя последней папки либо последние
+        # три в виде '...\папка 1\папка 2\папка 3'
+        folder_line = ''
+        if w['m1_screens'].isChecked():
+            parts = Path(self.work_dir()).parts
+            tail = parts[-3:]
+            prefix = '...\\' if len(parts) > len(tail) else ''
+            folder_line = (
+                f'Рабочая папка:\t{prefix}'
+                f'{os.sep.join(tail) if tail else self.work_dir()}\n')
         text = (f'Режим {cfg["title"]}.\n\n'
                 f'Накоплений:\t{n}, {acc_text or "—"}\n'
                 f'Детектор:\t{w[cfg["det_key"]].currentText() or "—"}\n'
@@ -621,7 +664,10 @@ class Method1Mixin:
                 f'Span =\t\t{span_str}\n'
                 f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
                 f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
-                f'Калибровка:\t{self.transducer.currentText().strip() or "—"}'
+                'Калибровка:\t'
+                f'{self.transducer.currentText().strip() or "—"}\n'
+                f'{folder_line}'
+                f'Частоты:\t{freqs_str}'
                 '\n\n'
                 'Приступить?')
         return QMessageBox.question(
@@ -1014,3 +1060,18 @@ class Method1Mixin:
             # Скриншот — вспомогательный продукт: сбой не должен
             # ронять измерение
             print(f'[M1] скриншот {path} не записан: {exc}')
+
+    def _m1_rows_in_calib(self, rows: list[int]) -> list[int] | None:
+        """Отфильтровать строки по диапазону применённой калибровки.
+
+        Returns:
+            None — проверка не нужна: калибровка не выбрана либо её
+            границы ещё не пришли кадром (_current_tran_range пуст).
+            list — индексы строк, частоты которых лежат в диапазоне
+            калибровки (границы включительно).
+        """
+        rng = getattr(self, '_current_tran_range', None)
+        if rng is None:
+            return None
+        lo, hi = rng
+        return [r for r in rows if lo <= self._m1_freqs[r] * 1e6 <= hi]
