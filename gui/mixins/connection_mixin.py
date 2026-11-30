@@ -57,6 +57,7 @@ class ConnectionMixin:
             finally:
                 self._analyzer = None
             self._set_analyzer_conn_state(False)
+            self._reset_pa_tran_label()
             return
 
         try:

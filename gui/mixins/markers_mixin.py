@@ -37,7 +37,6 @@ class MarkerLabelItem(QGraphicsObject):
         self._drag = False
         self._font = QFont(PLOT_LABEL_FONT_FAMILY)
         self._font.setPointSizeF(MARKER_LABEL_FONT_SIZE)
-        self._font.setBold(True)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setAcceptHoverEvents(True)
         self.setZValue(MARKER_LABEL_Z)

@@ -5,11 +5,12 @@ from PyQt6.QtWidgets import QWidget
 
 from constants import FREQ_DIM
 from dataclass import DeviceState
-from gui.styles import (BORDER_COLOR, FRAME_RADIUS, PLOT_ACTIONS_STRIP_W,
-                        PLOT_LABEL_FONT_BOLD, PLOT_LABEL_FONT_FAMILY,
-                        PLOT_LABEL_FONT_SIZE, PLOT_N_HGRID_LINES,
-                        PLOT_N_VGRID_LINES, Style, plot_background_color,
-                        plot_grid_pen)
+from gui.styles import (BORDER_COLOR, COL_TOP, FRAME_RADIUS,
+                        PA_TRAN_LEGEND_GAP, PA_TRAN_LEGEND_OFF_Y,
+                        PLOT_ACTIONS_STRIP_W, PLOT_LABEL_FONT_BOLD,
+                        PLOT_LABEL_FONT_FAMILY, PLOT_LABEL_FONT_SIZE,
+                        PLOT_N_HGRID_LINES, PLOT_N_VGRID_LINES, Style,
+                        plot_background_color, plot_grid_pen)
 from instruments.fsva import RS_FSVA3013
 
 
@@ -71,7 +72,7 @@ class PlotMixin:
         scene = self.plotWidget.scene()
         for attr in (
             '_cf_label', '_span_label', '_perdiv_label', '_rvbw_label',
-            '_errors_label',
+            '_errors_label', '_pa_tran_label',
         ):
             if hasattr(self, attr) and getattr(self, attr) is not None:
                 scene.removeItem(getattr(self, attr))
@@ -114,6 +115,19 @@ class PlotMixin:
         font.setBold(PLOT_LABEL_FONT_BOLD)
         self._errors_label.textItem.setFont(font)
 
+        # Легенда PreAmp/калибровки — над сеткой, левый верхний угол.
+        # HTML-окраска: PA — всегда чёрный, калибровка — чёрный или
+        # сигнальный красный при неполном покрытии окна графика
+        self._pa_tran_label = pg.TextItem(
+            text='', color=Style.PLOT_LABEL_COLOR, anchor=(0, 1))
+        self.plotWidget.scene().addItem(self._pa_tran_label)
+        self._pa_tran_label.setVisible(False)
+
+        # Кэш значений легенды
+        self._current_preamp: str | None = None
+        self._current_tran_name: str | None = None
+        self._current_tran_range: tuple[float, float] | None = None
+
         # Метки добавляем прямо в сцену: их позиция задаётся в ПИКСЕЛЯХ
         # области графика, поэтому при панорамировании они не движутся
         # вместе с полотном — позиции в координатах данных ездили бы
@@ -132,7 +146,7 @@ class PlotMixin:
         # Границы полотна: оси top/right показываем пустыми —
         # от них остаётся только линия (засечки и подписи заглушены)
         pi = self.plotWidget.getPlotItem()
-        pi.layout.setContentsMargins(0, 25, PLOT_ACTIONS_STRIP_W, 5)
+        pi.layout.setContentsMargins(0, COL_TOP+1, PLOT_ACTIONS_STRIP_W, 5)
         pi.showAxis('top')
         pi.showAxis('right')
         for side in ('top', 'right'):
@@ -196,6 +210,7 @@ class PlotMixin:
 
     def _reposition_labels(self) -> None:
         """Метки в пикселях: при изменении геометрии окна перепривязать."""
+        self._place_pa_tran_label()
         if self._current_x_min is None or self._current_x_max is None:
             return
         self._update_info_labels(self._current_x_min, self._current_x_max)
@@ -292,6 +307,7 @@ class PlotMixin:
             ширину осей и поля графика — раньше это компенсировали
             константами (+50/+20), привязанными к текущей разметке.
         """
+        self._update_pa_tran_label()
         if self._current_y_min is None or self._current_y_max is None:
             return
 
@@ -322,6 +338,54 @@ class PlotMixin:
         self._span_label.setText(f'Span = ±{self._format_freq(span_hz/2)}')
         self._span_label.setPos(rect.right(), y_px)
         self._place_errors_label()
+
+    def _place_pa_tran_label(self) -> None:
+        """Привязать легенду PA/калибровки к левому верхнему углу сетки."""
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        rect = vb.sceneBoundingRect()
+        self._pa_tran_label.setPos(
+            rect.left(), rect.top() - PA_TRAN_LEGEND_OFF_Y)
+
+    def _update_pa_tran_label(self) -> None:
+        """Пересобрать легенду предусилителя и калибровки.
+
+        PA показывается только при включённом предусилителе (текст
+        'Off' скрывает строку). Калибровка — при выбранной таблице;
+        красным, если её диапазон не покрывает окно основного графика.
+        """
+        parts = []
+        if self._current_preamp not in (None, '', 'Off'):
+            parts.append(
+                f'<span style="color:{Style.PLOT_LABEL_COLOR};">'
+                f'PA +{self._current_preamp}</span>')
+
+        name = self._current_tran_name
+        if name not in (None, '', 'Не выбрана (0 дБ)'):
+            color = Style.PLOT_LABEL_COLOR
+            rng = self._current_tran_range
+            x_min, x_max = self._current_x_min, self._current_x_max
+            if rng is None or (x_min is not None
+                               and (rng[0] > x_min or rng[1] < x_max)):
+                color = Style.PLOT_ERRORS_LABEL_COLOR
+            parts.append(f'<span style="color:{color};">{name}</span>')
+
+        if not parts:
+            self._pa_tran_label.setVisible(False)
+            return
+        self._pa_tran_label.textItem.setHtml(PA_TRAN_LEGEND_GAP.join(parts))
+        self._pa_tran_label.setVisible(True)
+        self._place_pa_tran_label()
+
+    def _reset_pa_tran_label(self) -> None:
+        """Сбросить легенду PA/калибровки (прибор отключён).
+
+        Кэши очищаются, чтобы после переподключения к другому прибору
+        легенда не мигала старыми значениями до первого кадра.
+        """
+        self._current_preamp = None
+        self._current_tran_name = None
+        self._current_tran_range = None
+        self._update_pa_tran_label()
 
     def _format_freq(
         self, hz: float, force_decimals: int | None = None, dim: str = ''
@@ -518,6 +582,14 @@ class PlotMixin:
             self._main_trace_det = state.det
         if state.amp_unit is not None:
             self._current_amp_unit = state.amp_unit
+
+        if state.preamp is not None:
+            self._current_preamp = state.preamp
+        if state.transducer is not None:
+            # Имя и диапазон калибровки приходят парой: name есть —
+            # диапазон либо данные, либо None (коррекция выключена)
+            self._current_tran_name = state.transducer
+            self._current_tran_range = state.tran_range
 
         # Накопительные трассы (AccTracesMixin)
         if hasattr(self, '_acc_traces'):

@@ -30,6 +30,7 @@ class DeviceState:
     range_val: float | None = None
     preamp: str | None = None
     transducer: str | None = None
+    tran_range: tuple[float, float] | None = None
 
     # Sweep
     det: str | None = None

@@ -607,6 +607,14 @@ class RS_FSVA3013:
             ant_name_fsva = "''"
         return ANT_NAMES[ant_name_fsva]
 
+    def get_range_tran(self, dim: Dim = Dim.Hz) -> tuple[float, float] | None:
+        """Получить границы применённой калибровки"""
+        if not self.on_corr_tran():
+            return
+        data_tran = self._resource.query(':SENS:CORR:TRAN:DATA?')
+        data_tran_list = [float(x.strip()) for x in data_tran.split(",")]
+        return (data_tran_list[0]/(10 ** dim), data_tran_list[-2]/(10 ** dim))
+
     def get_mrk_x(self, dim: Dim = Dim.Hz, mrk_num: int = 0) -> float:
         """Значение частоты активного маркера
 

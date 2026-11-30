@@ -224,6 +224,8 @@ class TraceWorker(QObject):
         elif param == 'transducer':
             if self._analyzer.on_corr_tran():
                 state.transducer = self._analyzer.get_name_corr_tran()
+                # Границы применённой калибровки в Гц (для легенды графика)
+                state.tran_range = self._analyzer.get_range_tran(dim=Dim.Hz)
             else:
                 state.transducer = 'Не выбрана (0 дБ)'
         elif param == 'atten':

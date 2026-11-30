@@ -26,7 +26,6 @@ _COLORS_LIGHT = {
     'ctrl_hover_bg': '#bbbbbb',
     'ctrl_pressed_bg': '#d0d0d0',
     'select_bg': '#3399ff',
-    'ctrl_alert': '#cc0000',
     'border': '#777777',
     'header_color': '#2c3e50',
     'header_bg': '#e8eef5',
@@ -67,7 +66,7 @@ BORDER_CTRL_COLOR = C['border_ctrl']        # рамки полей, кнопо�
 CTRL_HOVER_BG = C['ctrl_hover_bg']          # фон кнопок под курсором
 CTRL_PRESSED_BG = C['ctrl_pressed_bg']      # фон нажатых кнопок
 SELECT_COLOR_BG = C['select_bg']            # выделение текста/элементов
-CTRL_ALERT_COLOR = C['ctrl_alert']          # сигнал (дефолтная рабочая папка)
+CTRL_ALERT_COLOR = C['plot_errors']          # сигнал (дефолтная рабочая папка)
 
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 
@@ -75,21 +74,23 @@ PLOT_BTN_SIZE = 28            # квадрат кнопки панели дей�
 PLOT_BTN_ICON_SIZE = 20       # размер иконки внутри кнопки
 PLOT_BTN_GAP = 4              # зазор кнопка↔рамка графика, px
 PLOT_ACTIONS_STRIP_W = PLOT_BTN_SIZE + 2 * PLOT_BTN_GAP   # полоса справа
-COL_TOP = 24                  # отступ верхней панели действий графика
+COL_TOP = 36                  # отступ верхней панели действий графика
 COL_SPACING = 2               # зазор между кнопками в колонке
 RES_AXIS_H = 14               # высота компактных осей графика результатов
 
 # --- Маркеры: ярлычок и легенда ------------------------------------------
 
-MARKER_LABEL_W = 24.0         # ширина ярлычка маркера
-MARKER_LABEL_H = 15.0         # высота ярлычка
-MARKER_LABEL_TIP = 9.0        # высота острия «домика»
+MARKER_LABEL_W = 18.0         # ширина ярлычка маркера
+MARKER_LABEL_H = 10.0         # высота ярлычка
+MARKER_LABEL_TIP = 7.0        # высота острия «домика»
 MARKER_LABEL_Z = 20           # z-уровень ярлычка (поверх сетки и трасс)
-MARKER_LABEL_FONT_SIZE = 9    # pt, шрифт текста ярлычка
+MARKER_LABEL_FONT_SIZE = 8    # pt, шрифт текста ярлычка
 MARKER_LINE_WIDTH = 1         # ширина вертикальной линии маркера
 MARKER_LEGEND_OFF_X = 8.0     # отступ легенды от левого края полотна
 MARKER_LEGEND_OFF_Y = 4.0     # отступ легенды от верхней кромки
 MARKER_LEGEND_COL_GAP = 6.0   # зазор между колонками легенды маркеровs
+PA_TRAN_LEGEND_OFF_Y = 14.0    # отступ легенды PA/калибровки над сеткой
+PA_TRAN_LEGEND_GAP = '  \u00a0\u00a0  '   # зазор между PA и калибровкой
 
 # --- Шрифты --------------------------------------------------------------
 
