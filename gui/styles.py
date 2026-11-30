@@ -77,6 +77,9 @@ PLOT_ACTIONS_STRIP_W = PLOT_BTN_SIZE + 2 * PLOT_BTN_GAP   # полоса спр�
 COL_TOP = 36                  # отступ верхней панели действий графика
 COL_SPACING = 2               # зазор между кнопками в колонке
 RES_AXIS_H = 14               # высота компактных осей графика результатов
+M1_ROW_H = 18                 # высота строки таблицы метода 1, px
+M1_SEARCH_DIALOG_MIN_W = 360  # диалог «Посчитать тактовую»
+M1_SEARCH_DIALOG_MIN_H = 520
 
 # --- Маркеры: ярлычок и легенда ------------------------------------------
 
@@ -430,3 +433,12 @@ class Style(StrEnum):
     PLOT_LABEL_COLOR = C['plot_label_color']
     PLOT_ERRORS_LABEL_COLOR = C['plot_errors']
     PLOT_BACKGROUND = C['plot_background']
+
+    # --- Метки с акцентом ---------------------------------------------------
+    # Жирная метка результата (Ft в диалоге поиска тактовой)
+    LBL_BOLD = (
+        f"color: {PLOT_LABEL_COLOR};"
+        "font-weight: bold;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+    )

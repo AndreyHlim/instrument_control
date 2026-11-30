@@ -5,14 +5,68 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHeaderView,
-                             QMessageBox, QSizePolicy, QTableWidget,
-                             QTableWidgetItem)
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
+                             QDoubleSpinBox, QFileDialog, QHBoxLayout,
+                             QHeaderView, QLabel, QMessageBox, QPushButton,
+                             QSizePolicy, QSpinBox, QTableWidget,
+                             QTableWidgetItem, QVBoxLayout)
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, TRACE_ACC, TRACE_HOLD,
                        TRACE_OFF, TRACE_ON)
 from gui.controls.methods.method_1 import SECTION_M1_BOTTOM
-from gui.styles import Style
+from gui.styles import (M1_ROW_H, M1_SEARCH_DIALOG_MIN_H,
+                        M1_SEARCH_DIALOG_MIN_W, Style)
+
+
+def _m1_search_candidates(
+    freqs: list[float], eps: float, max_fail: int
+) -> list[tuple[float, float, int]]:
+    """Приближённые общие делители частот (МГц).
+
+    Кандидаты X = f_min/n: если X делит все частоты с допуском,
+    то и f_min делится, поэтому перебор по n покрывает всё множество.
+    Кандидат принимается, если частных с отклонением > ε не больше
+    max_fail; качество — максимальное отклонение среди проходящих.
+
+    Returns:
+        [(X МГц, max_dev, fails)] по убыванию X; близкие (взаимно в
+        пределах 2%) сливаются в один.
+    """
+    if not freqs:
+        return []
+    f_min = freqs[0]
+    x_min = 1e-3            # минимальный делитель, МГц (1 кГц)
+    n_max_limit = 200_000   # потолок перебора
+    n_max = min(int(f_min / x_min), n_max_limit)
+
+    accepted: list[tuple[float, float, int]] = []
+    for n in range(1, n_max + 1):
+        x = f_min / n
+        if x < f_min / n_max:
+            break
+        fails = 0
+        max_dev = 0.0
+        for f in freqs:
+            if f == f_min:
+                continue   # f_min/n делит сам себя точно
+            q = f / x
+            dev = abs(q - round(q))
+            if dev > eps:
+                fails += 1
+                if fails > max_fail:
+                    break   # кандидат забракован — дальше не смотрим
+            elif dev > max_dev:
+                max_dev = dev
+        if fails <= max_fail:
+            accepted.append((x, max_dev, fails))
+
+    accepted.sort(key=lambda t: t[0], reverse=True)
+    picked: list[tuple[float, float, int]] = []
+    for x, dev, fails in accepted:
+        if any(abs(p[0] - x) <= 0.02 * max(p[0], x) for p in picked):
+            continue
+        picked.append((x, dev, fails))
+    return picked
 
 
 class M1Table(QTableWidget):
@@ -30,6 +84,161 @@ class M1Table(QTableWidget):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class _M1SearchDialog(QDialog):
+    """Диалог «Посчитать тактовую».
+
+    Показывает найденную тактовую Ft (крупнейший прошедший допуск
+    общий делитель), таблицу частоты/частное/f÷частное и позволяет
+    подстраивать параметры (ε, доля непроходящих) кнопкой
+    «Пересчитать» и ручным удалением строк таблицы (Delete).
+    """
+
+    def __init__(self, win, freqs_mhz: list[float]) -> None:
+        super().__init__(win)
+        self.win = win
+        self._freqs = sorted(freqs_mhz)   # рабочая копия: удаление строк
+        self._result: tuple[float, float, int] | None = None
+        self.setWindowTitle('Посчитать тактовую')
+
+        lay = QVBoxLayout(self)
+        self.lbl_ft = QLabel('', self)
+        self.lbl_ft.setStyleSheet(Style.LBL_BOLD)
+        lay.addWidget(self.lbl_ft)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel('Допуск ε:', self))
+        self.sp_eps = QDoubleSpinBox(self)
+        self.sp_eps.setRange(0.01, 0.5)
+        self.sp_eps.setDecimals(2)
+        self.sp_eps.setSingleStep(0.01)
+        self.sp_eps.setValue(Method1Mixin._M1_SEARCH_EPS)
+        self.sp_eps.setStyleSheet(Style.SPIN_BOX)
+        row.addWidget(self.sp_eps)
+        row.addWidget(QLabel('Не проходит:', self))
+        self.sp_outl = QSpinBox(self)
+        self.sp_outl.setRange(0, 50)
+        self.sp_outl.setValue(5)
+        self.sp_outl.setSuffix(' %')
+        self.sp_outl.setStyleSheet(Style.SPIN_BOX)
+        row.addWidget(self.sp_outl)
+        btn_recalc = QPushButton('Пересчитать', self)
+        btn_recalc.setStyleSheet(Style.H_20)
+        btn_recalc.clicked.connect(self._recalc)
+        row.addWidget(btn_recalc)
+        btn_copy = QPushButton('Скопировать', self)
+        btn_copy.setStyleSheet(Style.H_20)
+        btn_copy.clicked.connect(self._copy)
+        row.addWidget(btn_copy)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.table = M1Table(0, 3, self)
+        self.table.setHorizontalHeaderLabels(
+            ['Частота, МГц', 'Частное', 'f/частное, МГц'])
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch)
+        self.table.setMinimumHeight(340)
+        self.table.delete_requested.connect(self._delete_rows)
+        self.table.verticalHeader().setMinimumSectionSize(M1_ROW_H)
+        self.table.verticalHeader().setDefaultSectionSize(M1_ROW_H)
+        self.setMinimumSize(M1_SEARCH_DIALOG_MIN_W, M1_SEARCH_DIALOG_MIN_H)
+        lay.addWidget(self.table)
+
+        bottom = QHBoxLayout()
+        self.btn_step = QPushButton('Шаг = Ft', self)
+        self.btn_step.setStyleSheet(Style.H_20)
+        self.btn_step.clicked.connect(self._apply_step)
+        bottom.addWidget(self.btn_step)
+        bottom.addStretch(1)
+        btn_ok = QPushButton('Ок', self)
+        btn_ok.setStyleSheet(Style.H_20)
+        btn_ok.clicked.connect(self.accept)
+        bottom.addWidget(btn_ok)
+        lay.addLayout(bottom)
+
+        self._recalc()
+
+    def _recalc(self) -> None:
+        """Пересчёт по текущим ε и доле непроходящих; перезаполнение."""
+        max_fail = round(len(self._freqs) * self.sp_outl.value() / 100)
+        picked = _m1_search_candidates(
+            self._freqs, self.sp_eps.value(), max_fail)
+        t = self.table
+        t.setRowCount(0)
+        if not picked:
+            self._result = None
+            self.lbl_ft.setText('Тактовая не найдена при текущих параметрах.')
+            self.btn_step.setEnabled(False)
+            return
+        self._result = picked[0]
+        x, dev, fails = self._result
+        eps = self.sp_eps.value()
+        self.lbl_ft.setText(
+            f'Ft = {Method1Mixin._m1_fmt_mhz(x)} МГц'
+            f'   (макс. отклонение {dev * 100:.2f}% шага,'
+            f' не проходит: {fails} из {len(self._freqs)})')
+        brush = QBrush(QColor(Style.PLOT_ERRORS_LABEL_COLOR))
+        for f in self._freqs:
+            k = round(f / x)
+            r = t.rowCount()
+            t.insertRow(r)
+            align = (
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+            )
+            cells = (Method1Mixin._m1_fmt_mhz(f), str(k), f'{f / k:.6f}')
+            for c, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                it.setTextAlignment(align)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if abs(f / x - k) > eps:
+                    it.setData(Qt.ItemDataRole.ForegroundRole, brush)
+                t.setItem(r, c, it)
+        self.btn_step.setEnabled(True)
+
+    def _delete_rows(self) -> None:
+        """Delete в таблице: убрать частоты из рабочего списка.
+
+        Строки таблицы соответствуют self._freqs по возрастанию, поэтому
+        удаление по убывающим индексам сохраняет соответствие.
+        Пересчёт — вручную кнопкой «Пересчитать».
+        """
+        rows = sorted({i.row() for i in self.table.selectedIndexes()},
+                      reverse=True)
+        if not rows:
+            return
+        if QMessageBox.question(
+                self, 'Удаление строк',
+                f'Удалить выделенные частоты ({len(rows)})?') \
+                is not QMessageBox.StandardButton.Yes:
+            return
+        for r in rows:
+            self.table.removeRow(r)
+            del self._freqs[r]
+        if not self._freqs:
+            self._result = None
+            self.lbl_ft.setText('Частот не осталось — расчёт невозможен.')
+            self.btn_step.setEnabled(False)
+
+    def _copy(self) -> None:
+        """Скопировать в буфер значение Ft в Гц (целое число)."""
+        if self._result is None:
+            return
+        result = f'{self._result[0]:.6f}'
+        result = result.replace('.', ',')
+        QApplication.clipboard().setText(result)
+
+    def _apply_step(self) -> None:
+        """Установить шаг перестройки CF прибора равным Ft."""
+        if self._result is None:
+            return
+        hz = self._result[0] * 1e6
+        self.win._send_cmd(f'cfstep_set:{hz:.0f}')
 
 
 class Method1Mixin:
@@ -60,6 +269,8 @@ class Method1Mixin:
                   title='Измерить шумы',
                   done='Измерения шумов завершены'),
     }
+    # --- Поиск тактовой (m1_search) ---------------------------------------
+    _M1_SEARCH_EPS = 0.03      # допуск близости частных к целым, доли шага
 
     def settings_method_1(self) -> None:
         """Собрать содержимое секции: таблица, нижний ряд, привязки.
@@ -99,8 +310,8 @@ class Method1Mixin:
         vh = t.verticalHeader()
         vh.setVisible(True)              # стандартная нумерация строк
         vh.setHighlightSections(False)   # номер строки не жирнеет
-        vh.setMinimumSectionSize(18)
-        vh.setDefaultSectionSize(18)
+        vh.setMinimumSectionSize(M1_ROW_H)
+        vh.setDefaultSectionSize(M1_ROW_H)
         t.setMinimumHeight(500)
         t.cellDoubleClicked.connect(self._m1_on_cell_double_clicked)
         # Выделение строк мышкой — на графике результатов
@@ -461,7 +672,22 @@ class Method1Mixin:
 
     # --- Заглушки: действия будут описаны позже ---------------------------
     def _m1_search_clicked(self) -> None:
-        """Посчитать тактовую — поведение будет описано позже."""
+        """Посчитать тактовую: интерактивный диалог по частотам.
+
+        Выделено больше одной строки — расчёт только по выделенным,
+        иначе — по всей таблице.
+        """
+        if not self._m1_freqs:
+            QMessageBox.information(self, 'Метод измерений 1',
+                                    'Таблица пуста — считать нечего.')
+            return
+        sel_rows = sorted({i.row()
+                           for i in self._m1_table.selectedIndexes()})
+        if len(sel_rows) > 1:
+            freqs = sorted(self._m1_freqs[r] for r in sel_rows)
+        else:
+            freqs = sorted(self._m1_freqs)
+        _M1SearchDialog(self, freqs).exec()
 
     # --------- Измерения СИГНАЛОВ -----------------------
     def _m1_s_clicked(self) -> None:
