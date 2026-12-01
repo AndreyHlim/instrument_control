@@ -28,6 +28,7 @@ class WaterfallMixin:
 
         self.sec_waterfall = CollapsibleSection("Водопад")
         self.sec_waterfall.add_row_layout('', self._waterfall)
+        self._waterfall.set_level_btn_host(self.sec_waterfall)
         self.sec_waterfall._toggle(not self.WATERFALL_COLLAPSED)
         layout.addWidget(self.sec_waterfall)
 
