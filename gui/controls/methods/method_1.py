@@ -32,29 +32,29 @@ SECTION_M1 = [
                 'icon': 'gui/icons/clear.png',
                 'style': Style.BUT_SQUARE
             },
-            {
-                'type': 'spacer'
-            },
+            {'type': 'spacer'},
             {
                 'type': 'button',
                 'key': 'm1_add_cf',
                 'text': '+Fц',
-                'style': Style.H_20
+                'style': Style.H_20,
             },
             {
                 'type': 'button',
                 'key': 'm1_add_mrk',
                 'text': '+Fмрк',
-                'style': Style.H_20
+                'style': Style.H_20,
             },
             {
                 'type': 'button',
                 'key': 'm1_add_df',
                 'text': '+∆Fмрк',
-                'style': Style.H_20
+                'style': Style.H_20,
             },
             {
-                'type': 'spacer'
+                'type': 'label',
+                'text': '',
+                'style': Style.LBLW_LIKE_BUT_SQUARE,
             },
             {
                 'type': 'button',
@@ -65,9 +65,16 @@ SECTION_M1 = [
         ],
     },
     {
-        'label': 'Ft:',
+        'label': None,
         'type': 'hbox',
         'items': [
+            {
+                'type': 'label',
+                'key': 'm1_lbl_ft',
+                'text': 'Ft:',
+                'style': Style.LBLW_LIKE_BUT_SQUARE,
+                'align': 'center',
+            },
             {
                 'type': 'freq_edit',
                 'text': '',
@@ -78,7 +85,7 @@ SECTION_M1 = [
             {
                 'type': 'label',
                 'key': 'm1_lbl_harmonic',
-                'text': 'Гармоника:'
+                'text': 'N:'
             },
             {
                 'type': 'double',
@@ -91,8 +98,8 @@ SECTION_M1 = [
             {
                 'type': 'button',
                 'key': 'm1_ft_copy',
-                'text': 'Скопировать',
-                'style': Style.H_20
+                'icon': 'gui/icons/copy.png',
+                'style': Style.BUT_SQUARE
             },
             {
                 'type': 'button',

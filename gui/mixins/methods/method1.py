@@ -837,9 +837,10 @@ class Method1Mixin:
     def _m1_read_file(self) -> list[tuple[float, str, str]]:
         """Выбрать и разобрать файл; [] — отмена/брак.
 
-        Формат: три числа через \\t в строке; первая строка может быть
-        заголовком (не числа — игнорируется). Кодировка: utf-8, при
-        сбое — cp1251 (файлы, писанные не этой программой).
+        Формат: одно–три числа через \\t в строке (одно — только
+        частота, два — частота и Usn; хвост свыше трёх полей
+        игнорируется); первая строка может быть заголовком (не числа —
+        игнорируется). Кодировка: utf-8, при сбое — cp1251.
         """
         path, _ = QFileDialog.getOpenFileName(
             self, 'Загрузка результатов', self.work_dir(),
@@ -868,7 +869,7 @@ class Method1Mixin:
                     continue   # строка заголовков колонок — пропустить
                 QMessageBox.warning(
                     self, 'Загрузка результатов',
-                    f'Строка {i + 1}: ожидались три числовых значения '
+                    f'Строка {i + 1}: ожидались одно–три числовых значения '
                     f'через табуляцию.\nЗагрузка прервана.')
                 return []
             rows.append(parsed)
@@ -876,17 +877,31 @@ class Method1Mixin:
 
     @staticmethod
     def _m1_parse_row(parts: list[str]) -> tuple | None:
-        """(частота МГц, Usn, Un) или None: три поля, все три — числа."""
-        if len(parts) != 3:
-            return None
-        parts = [p.strip() for p in parts]
+        """(частота МГц, Usn, Un) или None.
+
+        Правила разбора строки:
+        - три числовых поля — частота и оба уровня (как раньше);
+        - одно числовое поле — только частота, уровни пустые;
+        - два числовых поля — частота и Usn, Un пустой;
+        - хвостовые пустые поля ('4444\\t', '10\\t20\\t30\\t') не мешают:
+          срезаются до разбора;
+        - хвост свыше трёх полей игнорируется;
+        - нечисловые значения среди первых трёх полей — брак (None).
+        """
+        # Хвостовые пустые поля не считаются данными: '4444\t' —
+        # строка из одного значения
+        while parts and not parts[-1].strip():
+            parts.pop()
+        vals = [p.strip().replace(',', '.') for p in parts[:3]]
         try:
-            f = float(parts[0].replace(',', '.'))
-            usn = float(parts[1].replace(',', '.'))
-            un = float(parts[2].replace(',', '.'))
+            f = float(vals[0])
+            usn = float(vals[1]) if len(vals) > 1 else None
+            un = float(vals[2]) if len(vals) > 2 else None
         except ValueError:
             return None
-        return f, Method1Mixin._m1_fmt_amp(usn), Method1Mixin._m1_fmt_amp(un)
+        return (f,
+                Method1Mixin._m1_fmt_amp(usn) if usn is not None else '',
+                Method1Mixin._m1_fmt_amp(un) if un is not None else '')
 
     # --- Сохранение файла ---------------------------------------------------
 

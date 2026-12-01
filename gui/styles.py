@@ -249,6 +249,7 @@ class Style(StrEnum):
         f"background-color: {COLOR_BG};"    # Белый фон под текстом
     )
 
+    LBLW_LIKE_BUT_SQUARE = "min-width: 22px; max-width: 22px;"
     # --- Кнопки -----------------------------------------------------------
 
     # Квадратные кнопки 18x18
