@@ -1,10 +1,13 @@
 import numpy as np
 import pyqtgraph as pg
-from PyQt6.QtCore import QPoint, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QEvent, QSize, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QGridLayout,
                              QSizePolicy, QToolButton, QVBoxLayout, QWidget)
-
-from gui.styles import Style
+from function import resource_path
+from gui.styles import (PLOT_BTN_GAP, PLOT_BTN_ICON_SIZE,
+                        PLOT_BTN_SIZE, PLOT_ACTIONS_STRIP_W,
+                        SELECT_COLOR_BG, Style)
 
 
 class Waterfall(QWidget):
@@ -56,6 +59,8 @@ class Waterfall(QWidget):
                         or self.COLOR_VMAX is not None)
         self._last_scale = None      # последняя применённая шкала (авто)
         self._sync_pending = False   # пересинхронизация уже запланирована
+        self._region = None     # активный редактор уровней (LinearRegionItem)
+        self._region_applying = False  # защита от петли «регион → спинбоксы»
 
         self._lay = QGridLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -95,11 +100,13 @@ class Waterfall(QWidget):
         # Панель Min/Max шкалы цветов — до первого _sync_margins
         if self.CONTROLS:
             self._make_controls()
+            self._make_level_btn()
 
         # Держать поля синхронными при любом изменении размеров
         if self._main_plot is not None:
             self._main_vb = self._main_plot.getPlotItem().vb
             self._main_vb.sigResized.connect(self._sync_margins)
+            self._main_plot.destroyed.connect(self._on_main_plot_dead)
             QTimer.singleShot(0, self._sync_margins)  # после первого показа
 
         self._img.setLookupTable(self._make_lut())
@@ -149,6 +156,65 @@ class Waterfall(QWidget):
 
         self._place_controls()
 
+    def _make_level_btn(self) -> None:
+        """Кнопка редактора уровней в правой полосе водопада.
+
+        Плавающий ребёнок водопада (как панель шкалы слева): правое
+        поле водопада совпадает с полосой кнопок основного графика —
+        кнопка встаёт в ту же вертикальную дорожку. С секцией прячется
+        сама: она её контейнер.
+        """
+        btn = QToolButton(self)
+        btn.setObjectName('but_wf_levels')
+        btn.setCheckable(True)
+        btn.setToolTip('Уровни водопада: редактор шкалы цветов\n'
+                       '(прямоугольник на основном графике)')
+        btn.setStyleSheet(Style.BUT_ICON)
+        btn.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        btn.setIcon(QIcon(resource_path('gui/icons/levels.png')))
+        btn.setIconSize(QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        btn.toggled.connect(self._on_level_btn_toggled)
+        btn.hide()   # покажет _place_level_btn после первого расчёта полей
+        self._lvl_btn = btn
+        QTimer.singleShot(0, self._place_level_btn)
+
+    def _on_level_btn_toggled(self, checked: bool) -> None:
+        """Кнопка — единственный источник включения редактора."""
+        self.toggle_level_editor()
+
+    def _place_level_btn(self) -> None:
+        """Кнопка — по образцу колонки основного графика.
+
+        Размещение как в _place_plot_actions_col: последние
+        PLOT_ACTIONS_STRIP_W пикселей ширины plotWidget, отступ
+        PLOT_BTN_GAP от рамки, COL_TOP от верха. Полосу считаем по
+        plotWidget, а не по ширине водопада: секция и контейнер меняют
+        ширину виджета, и привязка к self.width() уводит кнопку с полосы.
+        Перевод координат — через окно, приём _apply_margins.
+        """
+        btn = getattr(self, '_lvl_btn', None)
+        if btn is None or self._main_plot is None:
+            return
+        try:
+            win = self.window()
+            wf_x = self.mapTo(win, QPoint(0, 0)).x()
+            main_x = self._main_plot.mapTo(win, QPoint(0, 0)).x()
+        except RuntimeError:
+            return
+        # Полоса кнопок основного графика в координатах водопада
+        x = (main_x + self._main_plot.width() - PLOT_ACTIONS_STRIP_W
+             + PLOT_BTN_GAP) - wf_x
+        # Страховка: если секция сжала водопад так, что полоса вышла за
+        # его пределы — прижимаем к правому краю водопада, не теряем кнопку
+        if x + PLOT_BTN_SIZE > self.width():
+            x = self.width() - PLOT_BTN_SIZE - PLOT_BTN_GAP
+        if x < 0 or self.width() < PLOT_BTN_SIZE + 2 * PLOT_BTN_GAP:
+            btn.hide()
+            return
+        btn.setGeometry(x+4, 1, PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        btn.setVisible(True)
+        btn.raise_()
+
     def _make_spin(self, value: float, tip: str) -> QDoubleSpinBox:
         sb = QDoubleSpinBox()
         sb.setDecimals(self.SPIN_DECIMALS)
@@ -185,6 +251,15 @@ class Waterfall(QWidget):
             else:
                 self._set_spin(self.sp_max, lo + 20)
             lo, hi = self.sp_min.value(), self.sp_max.value()
+
+        self._apply_manual_levels(lo, hi)
+        # Редактор на графике — подтянуть прямоугольник (без петли сигналов)
+        if self._region is not None and not self._region_applying:
+            self._region_applying = True
+            try:
+                self._region.setRegion((lo, hi))
+            finally:
+                self._region_applying = False
 
         self._manual = True
         self.btn_auto.blockSignals(True)
@@ -315,12 +390,14 @@ class Waterfall(QWidget):
 
         self._lay.setContentsMargins(max(0, left), 0, max(0, right), 0)
         self._place_controls()
+        self._place_level_btn()
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
         self._sync_margins()
         if getattr(self, '_ctrl', None) is not None:
             self._place_controls()
+            self._place_level_btn()
 
     def set_background(self) -> None:
         """Фон водопада = фон окна программы (из палитры приложения)."""
@@ -403,3 +480,123 @@ class Waterfall(QWidget):
         self._buf[self.ROWS - 1] = row
 
         self._img.setImage(self._buf, autoLevels=False)
+
+    # ------------------------------------------------------------------
+    # Редактор уровней шкалы цветов (прямоугольник на основном графике)
+    # ------------------------------------------------------------------
+    def toggle_level_editor(self) -> bool:
+        """Показать/убрать полупрозрачный прямоугольник уровней.
+
+        Возвращает True — редактор включён. Состояние кнопки в правой
+        полосе синхронизируется программно, без срабатывания toggled.
+        """
+        if self._region is not None:
+            self._main_plot.viewport().removeEventFilter(self)
+            self._main_plot.getPlotItem().removeItem(self._region)
+            self._region = None
+            on = False
+        else:
+            col = QColor(SELECT_COLOR_BG)
+            col.setAlpha(38)
+            self._region = pg.LinearRegionItem(
+                [self.sp_min.value(), self.sp_max.value()],
+                orientation='horizontal',
+                brush=pg.mkBrush(col),
+                pen=pg.mkPen(SELECT_COLOR_BG, width=1),
+                hoverPen=pg.mkPen(SELECT_COLOR_BG, width=2),
+                movable=True)
+            self._region.sigRegionChanged.connect(self._on_region_changed)
+            self._main_plot.getPlotItem().addItem(self._region)
+            self._main_plot.viewport().installEventFilter(self)
+            on = True
+        btn = getattr(self, '_lvl_btn', None)
+        if btn is not None:
+            btn.blockSignals(True)
+            btn.setChecked(on)
+            btn.blockSignals(False)
+        return on
+
+    def detach_level_editor(self) -> None:
+        """Снять редактор уровней без обращения к главному графику.
+
+        Безопасен после удаления PlotWidget: снимает фильтр, если график
+        жив, и обнуляет ссылку на регион в любом случае.
+        """
+        if self._region is None:
+            return
+        try:
+            self._main_plot.viewport().removeEventFilter(self)
+            self._main_plot.getPlotItem().removeItem(self._region)
+        except RuntimeError:
+            pass
+        self._region = None
+
+    def _on_main_plot_dead(self) -> None:
+        """График уничтожен: обнулить ссылки на редактор уровней.
+
+        Сигнал destroyed приходит, когда C++-объект уже разрушен,
+        поэтому обращений к self._main_plot здесь нет — только
+        собственное состояние.
+        """
+        self._region = None
+        btn = getattr(self, '_lvl_btn', None)
+        if btn is not None:
+            btn.blockSignals(True)
+            btn.setChecked(False)
+            btn.blockSignals(False)
+
+    def _on_region_changed(self) -> None:
+        """Регион подвинут мышью/колесом: применить уровни к спинбоксам."""
+        if self._region_applying:
+            return
+        lo, hi = self._region.getRegion()
+        if hi - lo < 20:   # как в _on_spin_changed: мин. 20 дБ между границами
+            center = (lo + hi) / 2
+            self._region_applying = True
+            try:
+                self._region.setRegion((center - 10, center + 10))
+            finally:
+                self._region_applying = False
+            lo, hi = self._region.getRegion()
+        self._apply_manual_levels(lo, hi)
+
+    def _apply_manual_levels(self, lo: float, hi: float) -> None:
+        """Применить ручную шкалу: спинбоксы, Auto отжать, уровни, сигнал."""
+        self._manual = True
+        self.btn_auto.blockSignals(True)
+        self.btn_auto.setChecked(False)
+        self.btn_auto.blockSignals(False)
+        self._set_spin(self.sp_min, lo)
+        self._set_spin(self.sp_max, hi)
+        self.COLOR_VMIN, self.COLOR_VMAX = lo, hi
+        self._img.setLevels([lo, hi])
+        self.scaleChanged.emit(lo, hi, True)
+
+    def eventFilter(self, obj, ev) -> bool:
+        """Колесо над полосой редактора: менять её высоту, зум не трогать."""
+        if self._region is None:
+            return super().eventFilter(obj, ev)
+        try:
+            if obj is not self._main_plot.viewport():
+                return super().eventFilter(obj, ev)
+            if ev.type() != QEvent.Type.Wheel:
+                return super().eventFilter(obj, ev)
+        except RuntimeError:
+            # График уничтожен, а фильтр ещё числится на его viewport:
+            # события донашивать нечем — молча отпускаем
+            return False
+        scene_pos = self._main_plot.mapToScene(ev.position().toPoint())
+        view_pt = self._main_vb.mapSceneToView(scene_pos)
+        lo, hi = self._region.getRegion()
+        if lo <= view_pt.y() <= hi:
+            step = self.SPIN_STEP * ev.angleDelta().y() / 120.0
+            center = (lo + hi) / 2
+            half = max(10.0, (hi - lo) / 2 + step)
+            self._region_applying = True
+            try:
+                self._region.setRegion((center - half, center + half))
+            finally:
+                self._region_applying = False
+            self._apply_manual_levels(*self._region.getRegion())
+            return True   # колесо над полосой — до зума ViewBox не доходит
+        return super().eventFilter(obj, ev)
