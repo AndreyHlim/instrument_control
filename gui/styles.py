@@ -597,3 +597,32 @@ class Style(StrEnum):
         f"background-color: {CTRL_PRESSED_BG};"
         "}"
     )
+
+    # Checkable QToolButton («Auto» водопада)
+    H_20_TOOL_CHECK = (
+        "QToolButton {"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "background-color: transparent;"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 0px;"
+        "padding: 0px 2px;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        "}"
+        "QToolButton:hover { "
+        f"background-color: {CTRL_HOVER_BG}; "
+        "}"
+        "QToolButton:pressed { "
+        f"background-color: {CTRL_PRESSED_BG}; "
+        "}"
+        # checked — последним: при равной специфичности побеждает
+        # позднее правило, и hover на включённой кнопке не перекрасит её
+        "QToolButton:checked {"
+        f"background-color: {SELECT_COLOR_BG};"
+        f"color: {COLOR_BG};"
+        f"border-color: {SELECT_COLOR_BG};"
+        "}"
+        "QToolButton:checked:hover {"
+        f"background-color: {SELECT_COLOR_BG};"
+        "}"
+    )

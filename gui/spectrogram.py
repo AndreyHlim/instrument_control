@@ -133,6 +133,7 @@ class Waterfall(QWidget):
         self.btn_auto.setToolTip(
             'Auto = авто: шкала цветов следует за шкалой экрана.\n'
             'Выключено — ручная шкала из полей выше и ниже.')
+        self.btn_auto.setStyleSheet(Style.H_20_TOOL_CHECK)
         self.btn_auto.toggled.connect(self._on_auto_toggled)
         self.btn_auto.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
