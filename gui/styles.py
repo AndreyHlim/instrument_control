@@ -442,3 +442,24 @@ class Style(StrEnum):
         f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
         f"font-size: {FONT_SIZE_CTRL}pt;"
     )
+
+    # Список (генератор гармоник метода 1)
+    LIST_BOX = (
+        "QListWidget {"
+        f"background-color: {COLOR_BG};"
+        f"color: {CTRL_ENABLE_TEXT};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        f"selection-background-color: {SELECT_COLOR_BG};"
+        f"selection-color: {COLOR_BG};"
+        "}"
+    )
+
+    # Таблица результатов (метод 1: главная и в диалоге поиска тактовой)
+    TABLE_BOX = (
+        "QTableWidget {"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        "}"
+    )

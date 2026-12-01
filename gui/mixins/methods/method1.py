@@ -1,14 +1,16 @@
 import json
+import math
 import os
 from bisect import bisect_left
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
-                             QDoubleSpinBox, QFileDialog, QHBoxLayout,
-                             QHeaderView, QLabel, QMessageBox, QPushButton,
-                             QSizePolicy, QSpinBox, QTableWidget,
+from PyQt6.QtCore import QRegularExpression, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QRegularExpressionValidator
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
+                             QDialog, QDoubleSpinBox, QFileDialog, QGridLayout,
+                             QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                             QListWidget, QListWidgetItem, QMessageBox,
+                             QPushButton, QSizePolicy, QSpinBox, QTableWidget,
                              QTableWidgetItem, QVBoxLayout)
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, M1_CLOSE_FREQ_VBW_MULT,
@@ -86,6 +88,23 @@ class M1Table(QTableWidget):
         super().keyPressEvent(event)
 
 
+class M1List(QListWidget):
+    """Список гармоник генератора: Delete удаляет выделенные строки.
+
+    Список восстановим повторным «Сгенерировать», поэтому удаление
+    без подтверждения — в отличие от таблицы результатов.
+    """
+
+    delete_requested = pyqtSignal()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Delete:
+            self.delete_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class _M1SearchDialog(QDialog):
     """Диалог «Посчитать тактовую».
 
@@ -135,6 +154,7 @@ class _M1SearchDialog(QDialog):
         lay.addLayout(row)
 
         self.table = M1Table(0, 3, self)
+        self.table.setStyleSheet(Style.TABLE_BOX)
         self.table.setHorizontalHeaderLabels(
             ['Частота, МГц', 'Частное', 'f/частное, МГц'])
         self.table.setSelectionBehavior(
@@ -220,10 +240,9 @@ class _M1SearchDialog(QDialog):
         for r in rows:
             self.table.removeRow(r)
             del self._freqs[r]
-        if not self._freqs:
-            self._result = None
-            self.lbl_ft.setText('Частот не осталось — расчёт невозможен.')
-            self.btn_step.setEnabled(False)
+        # Результат пересчитан по новому набору: «Ок» и «Шаг = Ft»
+        # сразу видят актуальную тактовую
+        self._recalc()
 
     def _copy(self) -> None:
         """Скопировать в буфер значение Ft."""
@@ -239,6 +258,164 @@ class _M1SearchDialog(QDialog):
             return
         hz = self._result[0] * 1e6
         self.win._send_cmd(f'cfstep_set:{hz:.0f}')
+
+
+class _M1HarmonicDialog(QDialog):
+    """Диалог «Генератор списка частот».
+
+    Строит список гармоник тактовой частоты в диапазоне [Старт, Стоп]
+    МГц (границы включительно: k = ceil(старт/Ft) … floor(стоп/Ft)).
+    «Сгенерировать» наполняет листбокс; «Вставить в таблицу» вставляет
+    показанный (возможно, урезанный Delete) список — с очисткой при
+    галочке. Дубликаты таблицей отсекаются, повторная вставка безопасна.
+
+    Все три поля — числа в МГц, без единиц измерения: единица
+    вынесена в подпись, поэтому путаница Гц/МГц невозможна в принципе.
+    """
+
+    M1_HARMONICS_MAX = 1000   # потолок списка: страховка от дробной тактовой
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        self.win = win
+        self._generated: list[tuple[int, float]] = []   # (№ гармоники, МГц)
+        self.setWindowTitle('Генератор списка частот')
+
+        lay = QVBoxLayout(self)
+        title = QLabel('Генератор списка частот', self)
+        title.setStyleSheet(Style.LBL_BOLD)
+        lay.addWidget(title)
+
+        # Три поля одной сеткой: равная ширина — по самой длинной метке,
+        # колонка полей выровнена между строками
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        specs = [
+            ('Тактовая частота, МГц:', 'tb_ft_mhz'),
+            ('Старт, МГц:', 'tb_start'),
+            ('Стоп, МГц:', 'tb_stop'),
+        ]
+        for r, (label, attr) in enumerate(specs):
+            grid.addWidget(QLabel(label, self), r, 0)
+            box = QLineEdit(self)
+            box.setValidator(QRegularExpressionValidator(
+                QRegularExpression(r'\d*[.,]?\d*'), self))
+            box.setStyleSheet(Style.TEXT_BOX)
+            grid.addWidget(box, r, 1)
+            setattr(self, attr, box)
+        # Тактовая — из главного окна, если посчитана/введена
+        ft_hz = win._freq_text_to_hz(win.tb_ft)
+        if ft_hz is not None and ft_hz > 0:
+            self.tb_ft_mhz.setText(Method1Mixin._m1_fmt_mhz(ft_hz / 1e6))
+        lay.addLayout(grid)
+
+        self.chk_clear = QCheckBox('Очистить таблицу перед вставкой', self)
+        self.chk_clear.setChecked(False)
+        self.chk_clear.setToolTip('или добавить к имеющимся частотам')
+        lay.addWidget(self.chk_clear)
+
+        btn_gen = QPushButton('Сгенерировать', self)
+        btn_gen.setStyleSheet(Style.H_20)
+        btn_gen.clicked.connect(self._generate)
+        lay.addWidget(btn_gen)
+
+        self.list = M1List(self)
+        self.list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list.delete_requested.connect(self._delete_selected)
+        self.list.setMinimumHeight(200)
+        self.list.setStyleSheet(Style.LIST_BOX)
+        lay.addWidget(self.list)
+
+        bottom = QHBoxLayout()
+        btn_cancel = QPushButton('Отмена', self)
+        btn_cancel.setStyleSheet(Style.H_20)
+        btn_cancel.clicked.connect(self.reject)
+        bottom.addWidget(btn_cancel)
+        bottom.addStretch(1)
+        btn_insert = QPushButton('Вставить в таблицу', self)
+        btn_insert.setStyleSheet(Style.H_20)
+        btn_insert.clicked.connect(self._insert_and_close)
+        bottom.addWidget(btn_insert)
+        lay.addLayout(bottom)
+
+        # Фиксированный размер по фактическому содержимому
+        self.adjustSize()
+        self.setFixedSize(self.size())
+
+    def _generate(self) -> None:
+        """Посчитать гармоники и показать в листбоксе (в таблицу не пишем)."""
+        try:
+            ft_mhz = float(self.tb_ft_mhz.text().replace(',', '.'))
+        except ValueError:
+            ft_mhz = None
+        if not ft_mhz or ft_mhz <= 0:
+            QMessageBox.warning(self, 'Генератор списка',
+                                'Тактовая частота не задана или некорректна.')
+            return
+        try:
+            start = float(self.tb_start.text().replace(',', '.'))
+            stop = float(self.tb_stop.text().replace(',', '.'))
+        except ValueError:
+            QMessageBox.warning(self, 'Генератор списка',
+                                'Старт и стоп должны быть числами в МГц.')
+            return
+        if stop <= start:
+            QMessageBox.warning(self, 'Генератор списка',
+                                'Стоп должен быть больше старта.')
+            return
+        k0 = math.ceil(start / ft_mhz)
+        k1 = math.floor(stop / ft_mhz)
+        if k1 < k0:
+            QMessageBox.information(
+                self, 'Генератор списка',
+                'В диапазоне нет гармоник тактовой частоты.')
+            return
+        count = k1 - k0 + 1
+        if count > self.M1_HARMONICS_MAX:
+            QMessageBox.warning(
+                self, 'Генератор списка',
+                f'Слишком много гармоник: {count}.\n'
+                f'Лимит: {self.M1_HARMONICS_MAX}.')
+            return
+        self._generated = [(k, k * ft_mhz) for k in range(k0, k1 + 1)]
+
+        self.list.clear()
+        for _, f in self._generated:
+            it = QListWidgetItem(Method1Mixin._m1_fmt_mhz(f))
+            it.setTextAlignment(
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+            self.list.addItem(it)
+
+    def _insert_and_close(self) -> None:
+        """Вставить показанный список в таблицу и закрыть окно.
+
+        Галочка «Очистить таблицу перед вставкой» применяется здесь,
+        в момент вставки: список уже показан, решение принимается по
+        нему. Дубликаты отсекаются хелпером молча.
+        """
+        if not self._generated:
+            return
+        if self.chk_clear.isChecked():
+            self.win._m1_clear_table()
+        self.win._m1_insert_freqs([f for _, f in self._generated])
+        self.accept()
+
+    def _delete_selected(self) -> None:
+        """Delete в списке: убрать выделенные гармоники из превью.
+
+        Строки списка идут в порядке self._generated, поэтому
+        удаление по убывающим индексам сохраняет соответствие.
+        В таблицу попадёт только оставшийся список.
+        """
+        rows = sorted({self.list.row(i) for i in self.list.selectedItems()},
+                      reverse=True)
+        if not rows:
+            return
+        for r in rows:
+            self.list.takeItem(r)
+            del self._generated[r]
 
 
 class Method1Mixin:
@@ -300,6 +477,7 @@ class Method1Mixin:
     def _setup_m1_table(self) -> None:
         """Поведение таблицы: выделение строками, равные колонки, высота."""
         t = self._m1_table
+        t.setStyleSheet(Style.TABLE_BOX)
         t.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(
@@ -335,6 +513,7 @@ class Method1Mixin:
             ('tb_ft', 'Тактовая частота: результат расчёта или ручной ввод'),
             ('m1_harmonic', 'Перестроить анализатор на гармонику N'),
             ('m1_ft_copy', 'Скопировать тактовую частоту в буфер обмена'),
+            ('m1_gen_list', 'Генератор списка гармоник тактовой частоты'),
         ):
             w[key].setToolTip(tip)
         w['m1_open'].clicked.connect(self._m1_open_clicked)
@@ -344,6 +523,7 @@ class Method1Mixin:
         w['m1_add_mrk'].clicked.connect(self._m1_add_marker_clicked)
         w['m1_add_df'].clicked.connect(self._m1_add_delta_clicked)
         w['m1_search'].clicked.connect(self._m1_search_clicked)
+        w['m1_gen_list'].clicked.connect(self._m1_gen_list_clicked)
         w['m1_s'].clicked.connect(self._m1_s_clicked)
         w['m1_n'].clicked.connect(self._m1_n_clicked)
         w['m1_stop'].clicked.connect(self._m1_stop_clicked)
@@ -354,6 +534,7 @@ class Method1Mixin:
         self.m1_harmonic = w['m1_harmonic']
         self.m1_ft_copy = w['m1_ft_copy']
         self.m1_ft_copy.setEnabled(False)
+        self.m1_harmonic.setEnabled(False)
         self.m1_harmonic.valueChanged.connect(self._m1_harmonic_changed)
         self.m1_ft_copy.clicked.connect(self._m1_ft_copy_clicked)
 
@@ -371,6 +552,7 @@ class Method1Mixin:
         """Занести тактовую частоту (Гц) в tb_ft с размерностью."""
         self.tb_ft.setText(self._format_freq(hz))
         self.m1_ft_copy.setEnabled(True)
+        self.m1_harmonic.setEnabled(True)
 
     def _m1_refresh_unit(self, *_args) -> None:
         """Заголовки колонок 2/3 — по кэшу _current_amp_unit.
@@ -766,10 +948,8 @@ class Method1Mixin:
         else:
             freqs = sorted(self._m1_freqs)
         dlg = _M1SearchDialog(self, freqs)
-        dlg.exec()
-        # Ft пишем только по «Ок»: пользователь подтвердил результат.
-        # Если нужно заносить и при отмене — уберите проверку exec()
-        if dlg._result is not None:
+        if dlg.exec() == QDialog.DialogCode.Accepted \
+                and dlg._result is not None:
             self._m1_set_ft(dlg._result[0] * 1e6)
 
     # --------- Измерения СИГНАЛОВ -----------------------
@@ -1198,7 +1378,7 @@ class Method1Mixin:
         w = self.sec_method_1.widgets
         for key in ('m1_open', 'm1_save', 'm1_clear',
                     'm1_add_cf', 'm1_add_mrk', 'm1_add_df', 'm1_search',
-                    'm1_harmonic', 'm1_ft_copy',
+                    'm1_harmonic', 'm1_ft_copy', 'm1_gen_list', 'tb_ft',
                     'm1_s', 'm1_n', 'm1_accum',
                     'm1_sel_only', 'm1_screens', 'm1_det_s', 'm1_det_n',
                     'm1_acc_s', 'm1_acc_n'):
@@ -1207,9 +1387,9 @@ class Method1Mixin:
         # снятии замка возвращает штатную активность по состоянию
         self._set_markers_locked(locked)
         if not locked:
-            # кнопка "Скопировать"
-            self.m1_ft_copy.setEnabled(
-                self._freq_text_to_hz(self.tb_ft) is not None)
+            ft_ok = self._freq_text_to_hz(self.tb_ft) is not None
+            self.m1_ft_copy.setEnabled(ft_ok)
+            self.m1_harmonic.setEnabled(ft_ok)
             # Зависимые кнопки: их активность определяется состоянием
             # (маркерами), а не снятием блокировки прогона
             self._m1_markers_state_changed()
@@ -1388,3 +1568,29 @@ class Method1Mixin:
             return None
         lo, hi = rng
         return [r for r in rows if lo <= self._m1_freqs[r] * 1e6 <= hi]
+
+    def _m1_insert_freqs(self, freqs: list[float]) -> tuple[int, int]:
+        """Вставить частоты (МГц) в таблицу, пропуская дубликаты.
+
+        Возвращает (добавлено, пропущено). Проверку близости не
+        выполняем: список генерируется аналитически, диалог вопроса
+        на каждую строку пакетной вставки не нужен.
+        """
+        first = None
+        added = skipped = 0
+        for f in freqs:
+            if self._m1_find(f) is not None:
+                skipped += 1
+                continue
+            idx = self._m1_add_row(f)
+            if first is None:
+                first = idx
+            added += 1
+        if first is not None:
+            self._m1_select_row(first)
+            self._results_expand()
+        return added, skipped
+
+    def _m1_gen_list_clicked(self) -> None:
+        """Кнопка списка гармоник: открыть генератор."""
+        _M1HarmonicDialog(self).exec()

@@ -14,35 +14,92 @@ SECTION_M1 = [
         'label': None,
         'type': 'hbox',
         'items': [
-            {'type': 'button', 'key': 'm1_open',
-             'icon': 'gui/icons/open_file.png', 'style': Style.BUT_SQUARE},
-            {'type': 'button', 'key': 'm1_save',
-             'icon': 'gui/icons/save_file.png', 'style': Style.BUT_SQUARE},
-            {'type': 'button', 'key': 'm1_clear',
-             'icon': 'gui/icons/clear.png', 'style': Style.BUT_SQUARE},
-            {'type': 'spacer'},
-            {'type': 'button', 'key': 'm1_add_cf', 'text': '+Fц',
-                'style': Style.H_20},
-            {'type': 'button', 'key': 'm1_add_mrk', 'text': '+Fмрк',
-                'style': Style.H_20},
-            {'type': 'button', 'key': 'm1_add_df', 'text': '+∆Fмрк',
-                'style': Style.H_20},
-            {'type': 'spacer'},
-            {'type': 'button', 'key': 'm1_search',
-                'icon': 'gui/icons/search.png', 'style': Style.BUT_SQUARE},
+            {
+                'type': 'button',
+                'key': 'm1_open',
+                'icon': 'gui/icons/open_file.png',
+                'style': Style.BUT_SQUARE
+            },
+            {
+                'type': 'button',
+                'key': 'm1_save',
+                'icon': 'gui/icons/save_file.png',
+                'style': Style.BUT_SQUARE
+            },
+            {
+                'type': 'button',
+                'key': 'm1_clear',
+                'icon': 'gui/icons/clear.png',
+                'style': Style.BUT_SQUARE
+            },
+            {
+                'type': 'spacer'
+            },
+            {
+                'type': 'button',
+                'key': 'm1_add_cf',
+                'text': '+Fц',
+                'style': Style.H_20
+            },
+            {
+                'type': 'button',
+                'key': 'm1_add_mrk',
+                'text': '+Fмрк',
+                'style': Style.H_20
+            },
+            {
+                'type': 'button',
+                'key': 'm1_add_df',
+                'text': '+∆Fмрк',
+                'style': Style.H_20
+            },
+            {
+                'type': 'spacer'
+            },
+            {
+                'type': 'button',
+                'key': 'm1_search',
+                'icon': 'gui/icons/search.png',
+                'style': Style.BUT_SQUARE
+            },
         ],
     },
     {
         'label': 'Ft:',
         'type': 'hbox',
         'items': [
-            {'type': 'freq_edit', 'text': '', 'key': 'tb_ft',
-             'style': Style.TEXT_BOX, 'stretch': 1},
-            {'type': 'label', 'key': 'm1_lbl_harmonic', 'text': 'Гармоника:'},
-            {'type': 'double', 'key': 'm1_harmonic', 'min': 1, 'max': 1000,
-             'decimals': 0, 'value': 1, 'style': Style.SPIN_BOX},
-            {'type': 'button', 'key': 'm1_ft_copy', 'text': 'Скопировать',
-             'style': Style.H_20, 'stretch': 1},
+            {
+                'type': 'freq_edit',
+                'text': '',
+                'key': 'tb_ft',
+                'style': Style.TEXT_BOX,
+                'stretch': 1
+            },
+            {
+                'type': 'label',
+                'key': 'm1_lbl_harmonic',
+                'text': 'Гармоника:'
+            },
+            {
+                'type': 'double',
+                'key': 'm1_harmonic',
+                'min': 1, 'max': 1000,
+                'decimals': 0,
+                'value': 1,
+                'style': Style.SPIN_BOX
+            },
+            {
+                'type': 'button',
+                'key': 'm1_ft_copy',
+                'text': 'Скопировать',
+                'style': Style.H_20
+            },
+            {
+                'type': 'button',
+                'key': 'm1_gen_list',
+                'icon': 'gui/icons/list.png',
+                'style': Style.BUT_SQUARE
+            },
         ]
     }
 ]
@@ -112,19 +169,49 @@ SECTION_M1_BOTTOM = [
         'label': None,
         'type': 'hbox',
         'items': [
-            {'type': 'button', 'key': 'm1_s', 'text': 'S',
-             'style': Style.H_20, 'stretch': 1},
-            {'type': 'button', 'key': 'm1_n', 'text': 'N',
-             'style': Style.H_20, 'stretch': 1},
-            {'type': 'button', 'key': 'm1_stop', 'text': 'Стоп',
-             'style': Style.H_20, 'stretch': 1},
-            {'type': 'double', 'key': 'm1_accum', 'min': 1, 'max': 100,
-             'decimals': 0, 'value': 10, 'style': Style.SPIN_BOX,
-             'stretch': 1},
-            {'type': 'checkbox', 'key': 'm1_sel_only', 'text': 'Select',
-             'stretch': 1},
-            {'type': 'checkbox', 'key': 'm1_screens', 'text': 'Screen',
-             'value': True, 'stretch': 1},
+            {
+                'type': 'button',
+                'key': 'm1_s',
+                'text': 'S',
+                'style': Style.H_20,
+                'stretch': 1
+            },
+            {
+                'type': 'button',
+                'key': 'm1_n',
+                'text': 'N',
+                'style': Style.H_20,
+                'stretch': 1
+            },
+            {
+                'type': 'button',
+                'key': 'm1_stop',
+                'text': 'Стоп',
+                'style': Style.H_20,
+                'stretch': 1
+            },
+            {
+                'type': 'double',
+                'key': 'm1_accum',
+                'min': 1, 'max': 100,
+                'decimals': 0,
+                'value': 10,
+                'style': Style.SPIN_BOX,
+                'stretch': 1
+            },
+            {
+                'type': 'checkbox',
+                'key': 'm1_sel_only',
+                'text': 'Select',
+                'stretch': 1
+            },
+            {
+                'type': 'checkbox',
+                'key': 'm1_screens',
+                'text': 'Screen',
+                'value': True,
+                'stretch': 1
+            },
         ],
     },
 ]

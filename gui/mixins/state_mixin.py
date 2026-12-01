@@ -82,7 +82,7 @@ class StateMixin:
             self._set_combo(self.combo_preamp, state.preamp)
         if state.cfstep is not None:
             self._safe_set_text(
-                self.tb_cfstep, self._format_freq(state.cfstep, 1))
+                self.tb_cfstep, self._format_freq_exact(state.cfstep))
         if state.det is not None:
             self._set_combo(
                 self.combo_det, DETECTORS_FSVA_REV.get(state.det, state.det))
@@ -128,3 +128,17 @@ class StateMixin:
         if sec >= 1e-6:
             return f'{sec * 1e6:g} мкс'
         return f'{sec * 1e9:g} нс'
+
+    def _format_freq_exact(self, hz: float) -> str:
+        """Частота с точностью до 1 мкГц, хвостовые нули отброшены.
+
+        Шесть знаков после запятой дают микрогерцовое разрешение
+        ('937.500123 МГц'), как у `_m1_fmt_mhz` — но строка приходит
+        с единицей ('937.500000 МГц'), поэтому нули срезаются только
+        в числовой части, до пробела.
+        """
+        text = self._format_freq(hz, 6)
+        num, sep, unit = text.partition(' ')
+        if '.' in num:
+            num = num.rstrip('0').rstrip('.')
+        return f'{num}{sep}{unit}'
