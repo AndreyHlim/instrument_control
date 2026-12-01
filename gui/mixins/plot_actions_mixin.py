@@ -1,3 +1,4 @@
+import re
 import json
 import os
 
@@ -28,6 +29,8 @@ class PlotActionsMixin:
         ('but_open_screen_data', 'open_screen.png', 'Открыть данные экрана'),
         ('but_pausa', 'pausa.png', 'Пауза'),
     )
+    _FLT_TXT = 'Текст с разделителями (*.txt)'
+    _FLT_JSON = 'JSON (*.json)'
 
     def settings_plot_actions(self) -> None:
         """Создать плавающую колонку кнопок поверх plotWidget.
@@ -127,12 +130,34 @@ class PlotActionsMixin:
         col.setVisible(True)
         col.raise_()   # поверх рамки-накладки после её raise_ в settings_plot
 
-    # --- Обработчики (часть — заглушки, наполнение позже) ---------------
+    @staticmethod
+    def _screen_freq_name(hz: float) -> str:
+        """Частота (Гц) для имени файла PNG: МГц, до 3 знаков после
+        запятой (разрешение 1 Гц), хвостовые нули отброшены."""
+        mhz = hz / 1e6
+        s = f'{mhz:.3f}'.rstrip('0').rstrip('.')
+        return s or '0'
+
     def _but_screen_clicked(self) -> None:
-        """Диалог сохранения графика в PNG."""
+        """Диалог сохранения графика в PNG: имя по умолчанию — центральная
+        частота видимой области (пан/зум учтены) или, пока видимой
+        области нет, центр окна прибора."""
+        center_hz: float | None = None
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        if self._current_y_min is not None:
+            (x_min, x_max), _ = vb.viewRange()
+            center_hz = (x_min + x_max) / 2
+        if center_hz is None:
+            if self._current_x_min is not None \
+                    and self._current_x_max is not None:
+                center_hz = (self._current_x_min + self._current_x_max) / 2
+            else:
+                center_hz = self._freq_text_to_hz(self.label_center)
+        name = (f'{self._screen_freq_name(center_hz)}.png'
+                if center_hz is not None else 'trace.png')
         path, _ = QFileDialog.getSaveFileName(
             self, 'Сохранить график',
-            os.path.join(self.work_dir(), 'trace'), 'PNG (*.png)')
+            os.path.join(self.work_dir(), name), 'PNG (*.png)')
         if not path:
             return
         if not path.lower().endswith('.png'):
@@ -223,23 +248,87 @@ class PlotActionsMixin:
         combo = getattr(self, f'trc_{num}_acc', None)
         return combo.currentText() if combo is not None else ''
 
+    def _next_trace_name(self) -> str:
+        """Имя trace_NNNN, свободное в рабочей папке: max + 1.
+
+        Расширение — по последнему экспорту в этой сессии (первый —
+        txt). Считаются имена ровно вида trace_<числа>.<расширение>,
+        регистр не важен; пропуски в нумерации не заполняются —
+        имя только растёт, сохранённые файлы не затираются.
+        """
+        ext = 'json' if getattr(self, '_export_last_json', False) else 'txt'
+        top = -1
+        try:
+            for fn in os.listdir(self.work_dir()):
+                m = re.fullmatch(rf'trace_(\d+)\.{ext}', fn, re.IGNORECASE)
+                if m:
+                    top = max(top, int(m.group(1)))
+        except OSError:
+            pass   # папка недоступна — начнём с 0000, диалог решит конфликт
+        return f'trace_{top + 1:04d}.{ext}'
+
     def _but_export_file_clicked(self) -> None:
-        """Диалог экспорта кадра: TXT или JSON — по выбранному фильтру."""
+        """Диалог экспорта кадра: TXT или JSON — по выбранному фильтру.
+
+        Имя по умолчанию — первый свободный номер trace_NNNN (счётчик
+        раздельный для txt и json). Стартовый фильтр подставляется
+        под расширение предложенного имени: иначе Qt дописал бы к
+        '.json' суффикс дефолтного фильтра '.txt'.
+        """
         d = self._collect_export_data()
+        proposed = 'json' if getattr(
+            self, '_export_last_json', False) else 'txt'
+        flt_init = self._FLT_JSON if proposed == 'json' else self._FLT_TXT
         path, flt = QFileDialog.getSaveFileName(
             self, 'Экспорт данных',
-            os.path.join(self.work_dir(), 'trace'),
-            'Текст с разделителями (*.txt);;JSON (*.json)')
+            os.path.join(self.work_dir(), self._next_trace_name()),
+            f'{self._FLT_TXT};;{self._FLT_JSON}', flt_init)
         if not path:
             return
-        if 'JSON' in flt and not path.lower().endswith('.json'):
-            path += '.json'
-        elif 'JSON' not in flt and not path.lower().endswith('.txt'):
-            path += '.txt'
-        if path.lower().endswith('.json'):
+        want = self._export_format_from_dialog(path, flt, flt_init, proposed)
+        self._export_last_json = want == 'json'
+        if not path.lower().endswith(f'.{want}'):
+            path += f'.{want}'
+        if want == 'json':
             self._export_json(path, d)
         else:
             self._export_txt(path, d)
+
+    def _export_format_from_dialog(
+        self, path: str, flt: str, flt_init: str, proposed: str
+    ) -> str:
+        """Формат сохранения по диалогу; попутно снять дописку Qt.
+
+        Дописка — это удвоенный хвост из двух известных расширений
+        ('trace_0001.json.txt'): Qt приписывает к имени суффикс
+        выбранного фильтра. Фильтр, оставленный пользователем без
+        изменений, не авторитетнее расширения предложенного имени —
+        пользователь имя не правил, значит хочет именно его формат.
+        """
+        want_ext = None
+        if flt != flt_init:
+            # Фильтр сменён вручную — выбор пользователя главнее имени
+            want_ext = 'json' if 'JSON' in flt else 'txt'
+            # На части платформ при смене фильтра дописка идёт поверх
+            # предложенного имени ('.txt.json') — снимаем чужой хвост
+            other = 'txt' if want_ext == 'json' else 'json'
+            low = path.lower()
+            if low.endswith(f'.{other}.{want_ext}'):
+                path = path[:-len(f'.{other}.{want_ext}')] + f'.{want_ext}'
+        else:
+            low = path.lower()
+            for a, b in (('.json', '.txt'), ('.txt', '.json')):
+                if low.endswith(a + b):
+                    path = path[:-len(b)]   # снять дописку Qt
+                    break
+            low = path.lower()
+            if low.endswith('.json'):
+                want_ext = 'json'
+            elif low.endswith('.txt'):
+                want_ext = 'txt'
+            else:
+                want_ext = proposed
+        return want_ext
 
     @staticmethod
     def _fmt_opt(fmt, value) -> str:
