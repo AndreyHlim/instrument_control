@@ -387,89 +387,50 @@ SECTION_TRACES = [
 
 # ВЫПАДАЮЩИЙ СПИСОК ЭЛЕМЕНТОВ ДЛЯ УПРАВЛЕНИЯ MARKERS
 SECTION_MRK = [
-    # Кнопки М1/М2 — checkable, взаимоисключающие (обработка в MarkersMixin)
     {
-        'widgets': [
-            {
-                'type': 'button',
-                'key': 'but_mrk_1',
-                'text': 'Маркер 1',
-                'checkable': True,
-                'stretch': 1,
-            },
-            {
-                'type': 'button',
-                'key': 'but_mrk_2',
-                'text': 'Маркер 2',
-                'checkable': True,
-                'stretch': 1,
-            },
-            {
-                'type': 'combo',
-                'key': 'combo_mrk_trace',
-                'items': MARKER_TRACES,
-                'value': MARKER_TRACES[0],
-                'style': Style.COMBO_BOX,
-                'stretch': 2,
-            },
-        ]
-    },
-    {
-        'widgets': [
-            {
-                'type': 'button',
-                'key': 'but_mrk_peak',
-                'text': 'Peak',
-                'stretch': 1,
-            },
-            {
-                'type': 'button',
-                'key': 'but_mrk_next_peak',
-                'text': 'Next Peak',
-                'stretch': 1,
-            },
-            {
-                'type': 'checkbox',
-                'key': 'chk_mrk_autopeak',
-                'text': 'Auto Peak',
-                'value': False,
-                'stretch': 1,
-            },
-            {
-                'type': 'checkbox',
-                'key': 'chk_mrk_hold',
-                'text': 'hold',
-                'value': False,
-                'stretch': 1,
-            },
-        ]
-    },
-    {
-        'widgets': [
-            {
-                'type': 'button',
-                'key': 'but_mrk_to_center',
-                'text': 'В центр',
-                'stretch': 1,
-            },
-            {
-                'type': 'button',
-                'key': 'but_mrk_delta_center',
-                'text': 'Центр = ∆M',
-                'stretch': 1,
-            },
-            {
-                'type': 'button',
-                'key': 'but_mrk_span_delta',
-                'text': 'Span = ∆M',
-                'stretch': 1,
-            },
-            {
-                'type': 'button',
-                'key': 'but_mrk_all_off',
-                'text': 'All off',
-                'stretch': 1,
-            },
-        ]
+        'type': 'grid',
+        'rows': [
+            [
+                {'type': 'button', 'key': 'but_mrk_1', 'text': 'Маркер 1',
+                 'checkable': True, 'style': Style.H_20_CHECK},
+                {'type': 'button', 'key': 'but_mrk_2', 'text': 'Маркер 2',
+                 'checkable': True, 'style': Style.H_20_CHECK},
+                {'type': 'combo', 'key': 'combo_mrk_trace',
+                 'items': MARKER_TRACES, 'value': MARKER_TRACES[0],
+                 'style': Style.COMBO_BOX, 'span': 2},
+            ],
+            [
+                {'type': 'button', 'key': 'but_mrk_peak', 'text': 'Peak',
+                 'style': Style.H_20},
+                {'type': 'button', 'key': 'but_mrk_next_peak',
+                 'text': 'Next Peak', 'style': Style.H_20},
+                {
+                    'type': 'button',
+                    'key': 'chk_mrk_autopeak',
+                    'text': 'Auto Peak',
+                    'checkable': True,
+                    'style': Style.H_20_CHECK,
+                    'stretch': 1,
+                },
+                {
+                    'type': 'button',
+                    'key': 'chk_mrk_hold',
+                    'text': 'hold',
+                    'checkable': True,
+                    'style': Style.H_20_CHECK,
+                    'stretch': 1,
+                },
+            ],
+            [
+                {'type': 'button', 'key': 'but_mrk_to_center',
+                 'text': 'В центр', 'style': Style.H_20},
+                {'type': 'button', 'key': 'but_mrk_delta_center',
+                 'text': 'Центр=∆M', 'style': Style.H_20},
+                {'type': 'button', 'key': 'but_mrk_span_delta',
+                 'text': 'Span=∆M', 'style': Style.H_20},
+                {'type': 'button', 'key': 'but_mrk_all_off',
+                 'text': 'All off', 'style': Style.H_20},
+            ],
+        ],
     },
 ]

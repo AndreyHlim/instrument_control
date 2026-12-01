@@ -381,6 +381,10 @@ class MarkersMixin:
             return
         entry = self._marker_entries[num]
         entry['hold'] = checked
+        if checked and entry['autopeak']:
+            # hold и autopeak взаимоисключающие: включение hold гасит
+            # autopeak — зеркально к снятию hold из _on_autopeak_toggled
+            self._disable_autopeak(num)
         if checked and self._current_x_min is not None:
             span = self._current_x_max - self._current_x_min
             if span > 0 and entry['freq'] is not None:

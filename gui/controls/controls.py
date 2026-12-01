@@ -188,6 +188,38 @@ class CollapsibleSection(QWidget):
 
         return widget
 
+    def _create_grid(self, spec: Dict[str, Any]) -> QWidget:
+        """Сетка равных колонок.
+
+        spec: {'type': 'grid', 'label': str|None, 'rows': [[item, ...], ...]}.
+        Каждый элемент может занимать 'span' соседних колонок. Горизонтальная
+        политика Ignored: sizeHint виджетов не влияет на делёж ширины,
+        колонки делят место строго по stretch — равенство колонок
+        гарантировано layout'ом, а не подбором минимумов.
+        """
+        widget = QWidget()
+        lay = QGridLayout(widget)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setHorizontalSpacing(3)
+        lay.setVerticalSpacing(2)
+
+        rows = spec.get('rows', [])
+        cols = max((sum(it.get('span', 1) for it in row) for row in rows),
+                   default=0)
+        for r, row in enumerate(rows):
+            col = 0
+            for item in row:
+                span = item.get('span', 1)
+                sub = self._create_single_widget(item)
+                if sub is not None:
+                    sub.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                      QSizePolicy.Policy.Preferred)
+                    lay.addWidget(sub, r, col, 1, span)
+                col += span
+        for c in range(cols):
+            lay.setColumnStretch(c, 1)
+        return widget
+
     def add_row_layout(
         self, label_text: str, content: Union[QWidget, QHBoxLayout]
     ):
@@ -218,7 +250,10 @@ class CollapsibleSection(QWidget):
     def add_inputs(self, schema: List[Dict[str, Any]]):
         """Построение интерфейса с поддержкой пропорций stretch"""
         for item in schema:
-            if "widgets" in item:
+            if item.get("type") == "grid":
+                grid_widget = self._create_grid(item)
+                self.add_row_layout(item.get("label", ""), grid_widget)
+            elif "widgets" in item:
                 label = item.get("label", "")
                 row_hbox = QHBoxLayout()
                 row_hbox.setContentsMargins(0, 0, 0, 0)
@@ -227,17 +262,10 @@ class CollapsibleSection(QWidget):
                 for sub_item in item["widgets"]:
                     sub_widget = self._create_single_widget(sub_item)
                     if sub_widget:
-                        if isinstance(sub_widget, QLabel):
-                            sub_widget.setSizePolicy(
-                                QSizePolicy.Policy.Expanding,
-                                QSizePolicy.Policy.Preferred
-                            )
-                        else:
-                            sub_widget.setSizePolicy(
-                                QSizePolicy.Policy.Expanding,
-                                QSizePolicy.Policy.Preferred
-                            )
-
+                        sub_widget.setSizePolicy(
+                            QSizePolicy.Policy.Expanding,
+                            QSizePolicy.Policy.Preferred
+                        )
                         stretch_val = sub_item.get("stretch", 0)
                         row_hbox.addWidget(sub_widget, stretch_val)
 

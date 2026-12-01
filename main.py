@@ -1,57 +1,50 @@
 import sys
 
-from PyQt6 import uic
-from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QApplication, QMainWindow
-
-from function import resource_path
-from gui.mixins.acc_traces_mixin import AccTracesMixin
-from gui.mixins.connection_mixin import ConnectionMixin
-from gui.mixins.controls_mixin import ControlsMixin
-from gui.mixins.markers_mixin import MarkersMixin
-from gui.mixins.methods.method1 import Method1Mixin
-from gui.mixins.panels_mixin import PanelsMixin
-from gui.mixins.plot_actions_mixin import PlotActionsMixin
-from gui.mixins.plot_mixin import PlotMixin
-from gui.mixins.results.method1 import Method1ResultsMixin
-from gui.mixins.results_mixin import ResultsMixin
-from gui.mixins.signals_mixin import SignalsMixin
-from gui.mixins.state_mixin import StateMixin
-from gui.mixins.waterfall_mixin import WaterfallMixin
-from gui.mixins.workdir_mixin import WorkDirMixin
+from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
+                             QPushButton, QVBoxLayout)
 
 
-class MainWindow(
-    QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
-    PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
-    ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin,
-    Method1ResultsMixin, Method1Mixin,
-):
+class _ThemeDialog(QDialog):
+    """Выбор темы до загрузки главного окна.
+
+    Системный стиль без QSS — сознательно: тема ещё не выбрана,
+    перекрашивать диалог нечем и незачем.
+    """
+
     def __init__(self):
         super().__init__()
-        ui_path = resource_path("gui/interface.ui")
-        self.setWindowIcon(QIcon(resource_path('gui/icon.ico')))
-        uic.loadUi(ui_path, self)
+        self.setWindowTitle('Тема оформления')
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel('Запустить в светлой или тёмной теме?'))
+        row = QHBoxLayout()
+        self.b_light = QPushButton('Светлая')
+        self.b_dark = QPushButton('Тёмная')
+        row.addWidget(self.b_light)
+        row.addWidget(self.b_dark)
+        lay.addLayout(row)
+        self._light: bool | None = None
+        self.b_light.clicked.connect(lambda: self._pick(True))
+        self.b_dark.clicked.connect(lambda: self._pick(False))
 
-        self.preparation_workdir()
-        self.settings_panels()
-        self.preparation_variables()
-        self.initialization_form_elements_connect()
-        self.initialization_form_elements_fsva()
-        self.signal_connection()
-
-    def closeEvent(self, event):
-        self._stop_trace_thread()
-        if self._analyzer is not None:
-            self._analyzer.close()
-        self._set_analyzer_controls_enabled(False)
-        event.accept()
+    def _pick(self, light: bool) -> None:
+        self._light = light
+        self.accept()
 
 
 def main():
     app = QApplication(sys.argv)
+    dlg = _ThemeDialog()
+    if dlg.exec() != QDialog.DialogCode.Accepted or dlg._light is None:
+        return   # закрыли крестом — программы нет
+    from gui import theme
+    theme.LIGHT = dlg._light
+
+    # Первый импорт gui.styles случится где-то в этих строках —
+    # уже с выбранным LIGHT: палитра, QSS и шевроны соберутся верно
+    from gui.main_window import MainWindow, apply_window_bg
+    apply_window_bg(app)
     win = MainWindow()
-    win.setWindowTitle("Управление измерениями")
+    win.setWindowTitle('Управление измерениями')
     win.show()
     sys.exit(app.exec())
 

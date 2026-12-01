@@ -1,10 +1,8 @@
 import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import QPoint, QTimer, pyqtSignal
-from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QDoubleSpinBox,
-                             QGridLayout, QSizePolicy, QToolButton,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QGridLayout,
+                             QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from gui.styles import Style
 
@@ -325,9 +323,7 @@ class Waterfall(QWidget):
 
     def set_background(self) -> None:
         """Фон водопада = фон окна программы (из палитры приложения)."""
-        color = QApplication.instance().palette().color(
-            QPalette.ColorRole.Window)
-        self.plot.setBackground(color)
+        self.plot.setBackground(Style.PLOT_BACKGROUND)
 
     def showEvent(self, ev) -> None:
         super().showEvent(ev)

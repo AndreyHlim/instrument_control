@@ -12,6 +12,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from function import resource_path
+from gui.theme import LIGHT
 
 # --- Тема ----------------------------------------------------------------
 
@@ -19,6 +20,7 @@ light_theme = True          # False — тёмная (палитра ниже, �
 
 _COLORS_LIGHT = {
     'color_bg': '#ffffff',
+    'window_bg': "#f5f5f5",
     'disabled_bg': '#c4c4c4',
     'disabled_fg': '#777777',
     'ctrl_enable_text': '#000000',
@@ -33,7 +35,7 @@ _COLORS_LIGHT = {
     'plot_label_color': '#000000',
     # --- Полотно графика: трассы, маркеры, метки ---
     'plot_errors': '#ff0000',       # UNCAL, OVLD, ... — индикация ошибок
-    'plot_background': 'palette',   # фон полотна ('palette' — системный)
+    'plot_background': 'transparent',   # фон полотна ('palette' — системный)
     'main_trace': '#5353fd',        # основной график трассы
     'acc_trace_1': '#d9822b',       # кривая доп. трассы 1
     'acc_trace_2': '#4aa52f',       # кривая доп. трассы 2
@@ -43,12 +45,40 @@ _COLORS_LIGHT = {
     'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
 }
 
-_COLORS_DARK = {}   # заглушка для будущего этапа
+_COLORS_DARK = {
+    'color_bg': '#1e1e1e',          # фон полей/комбобоксов: чуть темнее окна —
+                                    # поля «утоплены» в фон, а не выступают
+    'window_bg': '#272727',
+    'disabled_bg': '#2e2e2e',       # близко к фону поля, но светлее
+    'disabled_fg': '#6e6e6e',       # читаемо на #2e2e2e, явно «выключено»
+    'ctrl_enable_text': '#e0e0e0',  # не чистый белый — меньше резкости
+    'border_ctrl': '#4a4a4a',       # рамки контролов: видимы, не кричат
+    'ctrl_hover_bg': '#3a3a3a',
+    'ctrl_pressed_bg': '#454545',
+    'select_bg': '#2f5d9e',         # приглушённый синий: на тёмном яркий
+                                    # #3399ff слепит и «дешевит»
+    'border': '#555555',            # рамки секций — светлее контролов
+    'header_color': '#d8d8d8',      # заголовки секций: светлый текст
+    'header_bg': '#313a44',         # тёмный вариант вашего #e8eef5
+                                    # (тот же холодный синеватый тон)
+    'header_hover_bg': '#3c4650',   # хайлайт заметен, но спокоен
+    'plot_label_color': '#d0d0d0',
+    # --- Полотно графика: трассы, маркеры, метки ---
+    'plot_errors': '#ff4444',       # чистый #ff0000 на тёмном вибрирует
+    'plot_background': 'transparent',
+    'main_trace': '#35c8ff',        # светлее исходного #5353fd — иначе
+                                    # синяя кривая тоне́т в #272727
+    'acc_trace_1': '#ffff26',       # оранжевый поднял яркость
+    'acc_trace_2': '#00c913',       # зелёный тоже
+    'marker_1': '#d95fd9',          # фиолетовый чуть светлее
+    'marker_2': '#2fc4c4',          # бирюзовый чуть светлее
+    'marker_label_text': '#ffffff',  # ярлык с цветной заливкой — белый ок
+    'm1_row_highlight': '#4a4426',  # тёмная горчица вместо светлой #fff9c4
+}
 
-if not light_theme:
-    raise NotImplementedError(
-        'Тёмная тема не готова: _COLORS_DARK не заполнена')
+light_theme = True if LIGHT is None else LIGHT
 C = _COLORS_LIGHT if light_theme else _COLORS_DARK
+WINDOW_BG = C['window_bg']
 
 # --- Синонимы: прежние имена, значения из палитры ------------------------
 # --- Рамки и заголовки секций ------------------------------------------
@@ -125,7 +155,9 @@ def plot_background_color():
     """Цвет фона полотна графика.
 
     'palette' — цвет окна из системной палитры (поддержка тем),
-    строка-хекс — фиксированный цвет.
+    строка-хекс — фиксированный цвет,
+    'transparent' — прозрачный: под полотном виден фон окна/секции
+    (сам подстраивается под тему, палитру не трогает).
     """
     from PyQt6.QtGui import QColor, QPalette
     from PyQt6.QtWidgets import QApplication
@@ -158,6 +190,8 @@ _ARROW_RIGHT = _make_arrow_svg(
     "arrow_right.svg", d="M0.5 0.75 L2.75 3 L0.5 5.25", w=3, h=6)
 _ARROW_LEFT = _make_arrow_svg(
     "arrow_left.svg", d="M4.6 0.6 L2.3 2.5 L4.6 4.4", w=4, h=5)
+_ARROW_UP = _make_arrow_svg(
+    "arrow_up.svg", d="M0.75 2.75 L3 0.5 L5.25 2.75", w=6, h=3)
 
 
 class Style(StrEnum):
@@ -244,6 +278,7 @@ class Style(StrEnum):
     LBL_BORDER = (
         "qproperty-alignment: 'AlignHCenter|AlignVCenter'; "
         f"border: 1px solid {BORDER_CTRL_COLOR}; "     # Тонкая серая рамка
+        f"color: {CTRL_ENABLE_TEXT};"
         "min-height: 18px;"
         "max-height: 18px;"
         f"background-color: {COLOR_BG};"    # Белый фон под текстом
@@ -301,6 +336,18 @@ class Style(StrEnum):
         f"border-color: {BORDER_CTRL_COLOR};"
         "}"
     )
+
+    # Checkable-кнопки (Маркер 1/2): нажатое состояние видно явно
+    H_20_CHECK = H_20 + (
+        "QPushButton:checked {"
+        f"background-color: {CTRL_PRESSED_BG};"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "}"
+        "QPushButton:checked:hover {"
+        f"background-color: {CTRL_PRESSED_BG};"
+        "}"
+    )
+
     # Кнопки «Вал → CF-шаг» (узкая) и «Span → CF-шаг» (широкая)
     VAL_CFSTEP_TO_SPAN = (
         "QPushButton {"
@@ -411,12 +458,43 @@ class Style(StrEnum):
         f"background-color: {DISABLED_BG};"
         "}"
     )
-    # Все QDoubleSpinBox
+    # Все QDoubleSpinBox (и QSpinBox — на будущее)
     SPIN_BOX = (
-        "qproperty-alignment:"
-        "'AlignHCenter|AlignVCenter';"
-        "min-height: 18px;"
-        "max-height: 18px;"
+        "QDoubleSpinBox, QSpinBox {"
+        "qproperty-alignment: 'AlignHCenter|AlignVCenter';"
+        f"background-color: {COLOR_BG};"
+        f"color: {CTRL_ENABLE_TEXT};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "min-height: 18px; max-height: 18px;"
+        "padding-right: 16px;"          # резерв под кнопки стрелок
+        "}"
+        "QDoubleSpinBox QLineEdit, QSpinBox QLineEdit {"
+        "background: transparent;"
+        "border: none;"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "}"
+        # Плоские кнопки стрелок: прозрачные, без рамок — объём уходит
+        "QDoubleSpinBox::up-button, QSpinBox::up-button,"
+        "QDoubleSpinBox::down-button, QSpinBox::down-button {"
+        "background: transparent;"
+        "border: none;"
+        "width: 16px;"
+        "}"
+        "QDoubleSpinBox::up-button:hover, QSpinBox::up-button:hover,"
+        "QDoubleSpinBox::down-button:hover, QSpinBox::down-button:hover {"
+        f"background-color: {CTRL_HOVER_BG};"
+        "}"
+        "QDoubleSpinBox::up-button:pressed, QSpinBox::up-button:pressed,"
+        "QDoubleSpinBox::down-button:pressed, QSpinBox::down-button:pressed {"
+        f"background-color: {CTRL_PRESSED_BG};"
+        "}"
+        # Стрелки — те же шевроны, что и в комбобоксе
+        "QDoubleSpinBox::up-arrow, QSpinBox::up-arrow {"
+        f'image: url("{_ARROW_UP}");'
+        "}"
+        "QDoubleSpinBox::down-arrow, QSpinBox::down-arrow {"
+        f'image: url("{_ARROW_DOWN}");'
+        "}"
     )
 
     # --- Цвета трасс, маркеров, подсветки ----------------------------------
@@ -458,9 +536,64 @@ class Style(StrEnum):
     )
 
     # Таблица результатов (метод 1: главная и в диалоге поиска тактовой)
-    TABLE_BOX = (
+    TABLE_BOX_BASE = (
         "QTableWidget {"
         f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
         f"font-size: {FONT_SIZE_CTRL}pt;"
+        f"background-color: {COLOR_BG};"
+        f"color: {CTRL_ENABLE_TEXT};"
+        f"selection-background-color: {SELECT_COLOR_BG};"
+        f"selection-color: {COLOR_BG};"
+        f"gridline-color: {BORDER_CTRL_COLOR};"
+        "}"
+    )
+    # Тёмная тема: заголовки красим сами — системного «родного» вида нет
+    TABLE_BOX_HDR_DARK = (
+        "QHeaderView::section {"
+        f"background-color: {HEADER_BG};"
+        f"color: {HEADER_COLOR};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 0px;"
+        "padding: 0px 2px;"
+        "min-height: 18px;"
+        "max-height: 18px;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        f"font-weight: bold;"
+        "}"
+        "QTableCornerButton::section {"
+        f"background-color: {HEADER_BG};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "}"
+    )
+
+    TABLE_BOX = TABLE_BOX_BASE + (
+        TABLE_BOX_HDR_DARK if not light_theme else "")
+
+    # --- Диалоги: QMessageBox и QDialog без собственного QSS ---------------
+    # Нативный стиль Windows игнорирует палитру — диалоги красим QSS
+    DIALOG_BOX = (
+        "QMessageBox, QDialog {"
+        f"background-color: {WINDOW_BG};"
+        "}"
+        "QMessageBox QLabel {"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "background: transparent;"
+        "}"
+        "QMessageBox QPushButton {"
+        f"color: {CTRL_ENABLE_TEXT};"
+        f"background-color: {COLOR_BG};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 0px;"
+        "padding: 0px 14px;"
+        "min-height: 22px; max-height: 22px;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        "}"
+        "QMessageBox QPushButton:hover {"
+        f"background-color: {CTRL_HOVER_BG};"
+        "}"
+        "QMessageBox QPushButton:pressed {"
+        f"background-color: {CTRL_PRESSED_BG};"
         "}"
     )
