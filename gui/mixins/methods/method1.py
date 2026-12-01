@@ -279,6 +279,7 @@ class _M1HarmonicDialog(QDialog):
         super().__init__(win)
         self.win = win
         self._generated: list[tuple[int, float]] = []   # (№ гармоники, МГц)
+        self._ft_mhz: float | None = None
         self.setWindowTitle('Генератор списка частот')
 
         lay = QVBoxLayout(self)
@@ -380,6 +381,7 @@ class _M1HarmonicDialog(QDialog):
                 f'Лимит: {self.M1_HARMONICS_MAX}.')
             return
         self._generated = [(k, k * ft_mhz) for k in range(k0, k1 + 1)]
+        self._ft_mhz = ft_mhz
 
         self.list.clear()
         for _, f in self._generated:
@@ -393,13 +395,17 @@ class _M1HarmonicDialog(QDialog):
 
         Галочка «Очистить таблицу перед вставкой» применяется здесь,
         в момент вставки: список уже показан, решение принимается по
-        нему. Дубликаты отсекаются хелпером молча.
+        нему. Дубликаты отсекаются хелпером молча. Тактовая из поля
+        переносится в tb_ft главного окна — по значению, которым список
+        был сгенерирован (поле могли поправить после «Сгенерировать»).
         """
         if not self._generated:
             return
         if self.chk_clear.isChecked():
             self.win._m1_clear_table()
         self.win._m1_insert_freqs([f for _, f in self._generated])
+        if self._ft_mhz is not None:
+            self.win._m1_set_ft(self._ft_mhz * 1e6)
         self.accept()
 
     def _delete_selected(self) -> None:
