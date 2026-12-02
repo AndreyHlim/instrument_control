@@ -15,6 +15,7 @@ from gui.mixins.plot_mixin import PlotMixin
 from gui.mixins.results.method1 import Method1ResultsMixin
 from gui.mixins.results_mixin import ResultsMixin
 from gui.mixins.signals_mixin import SignalsMixin
+from gui.mixins.singen_mixin import SingenMixin
 from gui.mixins.state_mixin import StateMixin
 from gui.mixins.waterfall_mixin import WaterfallMixin
 from gui.mixins.workdir_mixin import WorkDirMixin
@@ -38,7 +39,7 @@ def apply_window_bg(app) -> None:
 class MainWindow(
     QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
-    ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin,
+    ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
     Method1ResultsMixin, Method1Mixin,
 ):
     def __init__(self):
@@ -52,10 +53,13 @@ class MainWindow(
         self.preparation_variables()
         self.initialization_form_elements_connect()
         self.initialization_form_elements_fsva()
+        self.initialization_form_elements_singen()
         self.signal_connection()
 
     def closeEvent(self, event):
         self._stop_trace_thread()
+        if self._singen_playing:
+            self._singen_stop_src()
         if self._analyzer is not None:
             self._analyzer.close()
         self._set_analyzer_controls_enabled(False)

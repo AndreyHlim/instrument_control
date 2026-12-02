@@ -90,6 +90,7 @@ class CollapsibleSection(QWidget):
         elif w_type == "double":
             widget = QDoubleSpinBox()
             widget.setDecimals(item.get("decimals", 1))
+            widget.setSingleStep(item.get("step", 1))
             widget.setRange(item.get("min", 0.0), item.get("max", 100.0))
             widget.setValue(item.get("value", 0.0))
             widget.setSuffix(item.get("suffix", ""))
@@ -126,10 +127,16 @@ class CollapsibleSection(QWidget):
             widget.setChecked(item.get("value", False))
             if "style" in item:
                 widget.setStyleSheet(item["style"])
+            else:
+                widget.setStyleSheet(Style.CHECKBOX_TEXT)
 
         elif w_type == "radio":
             widget = QRadioButton(item.get("text", ""))
             widget.setChecked(item.get("checked", False))
+            if "style" in item:
+                widget.setStyleSheet(item["style"])
+            else:
+                widget.setStyleSheet(Style.RADIO_BUTTON)
 
         if w_type == "custom":
             # Готовый виджет, собранный в коде (таблицы, списки и т.п.)

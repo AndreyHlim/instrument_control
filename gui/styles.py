@@ -31,6 +31,7 @@ _COLORS_LIGHT = {
     'header_bg': '#e8eef5',
     'header_hover_bg': '#d0d1d3',
     'plot_label_color': '#000000',
+    'sound_on_bg': '#00b050',       # кнопка Вкл генератора: включено
     # --- Полотно графика: трассы, маркеры, метки ---
     'plot_errors': '#ff0000',       # UNCAL, OVLD, ... — индикация ошибок
     'plot_background': 'transparent',   # фон полотна ('palette' — системный)
@@ -61,6 +62,7 @@ _COLORS_DARK = {
                                     # (тот же холодный синеватый тон)
     'header_hover_bg': '#3c4650',   # хайлайт заметен, но спокоен
     'plot_label_color': '#d0d0d0',
+    'sound_on_bg': '#2ecc71',
     # --- Полотно графика: трассы, маркеры, метки ---
     'plot_errors': '#ff4444',       # чистый #ff0000 на тёмном вибрирует
     'plot_background': 'transparent',
@@ -94,7 +96,8 @@ BORDER_CTRL_COLOR = C['border_ctrl']        # рамки полей, кнопо�
 CTRL_HOVER_BG = C['ctrl_hover_bg']          # фон кнопок под курсором
 CTRL_PRESSED_BG = C['ctrl_pressed_bg']      # фон нажатых кнопок
 SELECT_COLOR_BG = C['select_bg']            # выделение текста/элементов
-CTRL_ALERT_COLOR = C['plot_errors']          # сигнал (дефолтная рабочая папка)
+CTRL_ALERT_COLOR = C['plot_errors']         # сигнал (дефолтная рабочая папка)
+SOUND_ON_BG = C['sound_on_bg']              # кнопка Вкл генератора: включено
 
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 
@@ -346,6 +349,18 @@ class Style(StrEnum):
         "}"
     )
 
+    # Нажимная кнопка Вкл генератора НЧ: во включённом состоянии —
+    # ярко-зелёный фон, чёрный текст (контраст на зелёном)
+    BUT_SOUND_ON = H_20 + (
+        "QPushButton:checked {"
+        f"background-color: {SOUND_ON_BG};"
+        "color: #000000;"
+        "}"
+        "QPushButton:checked:hover {"
+        f"background-color: {SOUND_ON_BG};"
+        "}"
+    )
+
     # Кнопки «Вал → CF-шаг» (узкая) и «Span → CF-шаг» (широкая)
     VAL_CFSTEP_TO_SPAN = (
         "QPushButton {"
@@ -456,6 +471,41 @@ class Style(StrEnum):
         f"background-color: {DISABLED_BG};"
         "}"
     )
+
+    # Радиокнопки (выбор источника генератора НЧ): у выключенной —
+    # тусклый текст; индикатор остаётся нарисованным Qt
+    RADIO_BUTTON = (
+        "QRadioButton {"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "background-color: transparent;"
+        "border: none;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        "min-height: 18px; max-height: 18px;"
+        "}"
+        "QRadioButton:disabled {"
+        f"color: {DISABLED_FG};"
+        "}"
+    )
+
+    # Чекбоксы секционных схем (дефолт из _create_single_widget):
+    # прозрачный фон, высота 18 px — вровень с метками LBL_ROW и
+    # спинбоксами; выключенный — тусклый текст без фона.
+    # Не путать с CHECKBOX (квадратная «кнопка-флажок» с индикатором
+    # и заливкой :pressed) — тот для крупных управляющих чекбоксов.
+    CHECKBOX_TEXT = (
+        "QCheckBox {"
+        f"color: {CTRL_ENABLE_TEXT};"
+        "background-color: transparent;"
+        f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+        f"font-size: {FONT_SIZE_CTRL}pt;"
+        "min-height: 18px; max-height: 18px;"
+        "}"
+        "QCheckBox:disabled {"
+        f"color: {DISABLED_FG};"
+        "}"
+    )
+
     # Все QDoubleSpinBox (и QSpinBox — на будущее)
     SPIN_BOX = (
         "QDoubleSpinBox, QSpinBox {"
