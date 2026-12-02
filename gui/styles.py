@@ -16,8 +16,6 @@ from gui.theme import LIGHT
 
 # --- Тема ----------------------------------------------------------------
 
-light_theme = True          # False — тёмная (палитра ниже, пока заглушка)
-
 _COLORS_LIGHT = {
     'color_bg': '#ffffff',
     'window_bg': "#f5f5f5",
@@ -121,7 +119,7 @@ MARKER_LABEL_FONT_SIZE = 8    # pt, шрифт текста ярлычка
 MARKER_LINE_WIDTH = 1         # ширина вертикальной линии маркера
 MARKER_LEGEND_OFF_X = 8.0     # отступ легенды от левого края полотна
 MARKER_LEGEND_OFF_Y = 4.0     # отступ легенды от верхней кромки
-MARKER_LEGEND_COL_GAP = 6.0   # зазор между колонками легенды маркеровs
+MARKER_LEGEND_COL_GAP = 6.0   # зазор между колонками легенды маркеров
 PA_TRAN_LEGEND_OFF_Y = 14.0    # отступ легенды PA/калибровки над сеткой
 PA_TRAN_LEGEND_GAP = '  \u00a0\u00a0  '   # зазор между PA и калибровкой
 

@@ -108,10 +108,9 @@ class Method1ResultsMixin:
         """Двойной клик: загрузить снимок строки на основной график.
 
         Имя файла — по соглашению автоснимков метода 1:
-        '<частота>.json' в рабочей директории, частота — МГц с одним
-        знаком после запятой без округления (_m1_file_freq).
-        Загрузка выполняется тем же кодом, что кнопкой
-        but_open_screen_data (см. _load_screen_file).
+        '<частота>.json' в рабочей директории, частота — МГц как в
+        таблице (_m1_file_freq). Загрузка выполняется тем же кодом,
+        что кнопкой but_open_screen_data (см. _load_screen_file).
         """
         vb = self.results_plot.getPlotItem().getViewBox()
         if not vb.sceneBoundingRect().contains(ev.scenePos()):

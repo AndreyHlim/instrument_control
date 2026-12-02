@@ -1,7 +1,10 @@
 import sys
 
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
                              QPushButton, QVBoxLayout)
+
+from function import resource_path
 
 
 class _ThemeDialog(QDialog):
@@ -14,6 +17,7 @@ class _ThemeDialog(QDialog):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Тема оформления')
+        self.setWindowIcon(QIcon(resource_path('gui/icon.ico')))
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel('Запустить в светлой или тёмной теме?'))
         row = QHBoxLayout()

@@ -1,13 +1,14 @@
 import numpy as np
 import pyqtgraph as pg
-from PyQt6.QtCore import (QPoint, QPointF, QEvent, QRect, QRectF, QSize,
-                          Qt, QTimer, pyqtSignal)
+from PyQt6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
+                          QTimer, pyqtSignal)
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QDoubleSpinBox,
                              QGridLayout, QSizePolicy, QToolButton,
                              QVBoxLayout, QWidget)
+
 from function import resource_path
-from gui.styles import (PLOT_BTN_GAP, PLOT_BTN_ICON_SIZE, PLOT_ACTIONS_STRIP_W,
+from gui.styles import (PLOT_ACTIONS_STRIP_W, PLOT_BTN_GAP, PLOT_BTN_ICON_SIZE,
                         PLOT_BTN_SIZE, SELECT_COLOR_BG, Style)
 
 

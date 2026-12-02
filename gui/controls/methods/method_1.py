@@ -1,6 +1,3 @@
-from constants import DETECTORS_FSVA, TRACE_ACC
-from gui.styles import Style
-
 """Схема секции метода измерений 1.
 
 SECTION_M1 — верхняя часть секции (кнопки файлов и добавления частот),
@@ -8,6 +5,9 @@ SECTION_M1 — верхняя часть секции (кнопки файлов
 (чекбоксы, накопления, S/N/Стоп), применяется миксином метода ПОСЛЕ
 добавления таблицы — иначе она встанет ниже этого ряда.
 """
+
+from constants import DETECTORS_FSVA, TRACE_ACC
+from gui.styles import Style
 
 SECTION_M1 = [
     {

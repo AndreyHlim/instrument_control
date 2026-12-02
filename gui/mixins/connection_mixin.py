@@ -11,7 +11,6 @@ class ConnectionMixin:
 
     Предполагается, что у окна есть:
     - self.tb_ip_analyzer, self.but_analyzer_conn (ControlsMixin);
-    - self.check_auto_max (ControlsMixin);
     - self._set_analyzer_controls_enabled (ControlsMixin);
     - self.update_state (PlotMixin).
     """
@@ -62,17 +61,21 @@ class ConnectionMixin:
 
         try:
             self._analyzer = RS_FSVA3013(ip)
-        except (ConnectionError, ValueError) as e:
+            self._analyzer.settings_start()
+            self._start_trace_thread()
+            self._set_analyzer_conn_state(True)
+        except Exception as e:
+            print(f'[ANALYZER] Настройка/запуск: {e}')
+            self._stop_trace_thread()
+            try:
+                self._analyzer.close()
+            except Exception:
+                pass
+            self._analyzer = None
+            self._set_analyzer_conn_state(False)
             QMessageBox.critical(
                 self, 'Ошибка',
-                f'Не удалось подключиться к анализатору по адресу {ip}'
-            )
-            print(f"[ANALYZER] Не удалось подключиться: {e}")
-            return
-
-        self._analyzer.settings_start()
-        self._start_trace_thread()
-        self._set_analyzer_conn_state(True)
+                f'Прибор отвечает, но не инициализируется: {e}')
 
     def _start_trace_thread(self) -> None:
         """Запустить рабочий поток чтения трассы.

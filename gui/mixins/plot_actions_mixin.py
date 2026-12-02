@@ -1,6 +1,6 @@
-import re
 import json
 import os
+import re
 
 import numpy as np
 from PyQt6.QtCore import QSize, Qt, QTimer

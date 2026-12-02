@@ -96,7 +96,7 @@ class WorkDirMixin:
         self._apply_workdir_color()
 
     def _on_but_workdir_clicked(self) -> None:
-        """Диалог выбора рабочей директории с записью в QSettings."""
+        """Диалог выбора рабочей директории."""
         path = QFileDialog.getExistingDirectory(
             self, 'Выбор рабочей директории', self._work_dir)
         if path:

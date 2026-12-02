@@ -68,7 +68,6 @@ class RS_FSVA3013:
                 "Не удалось подключиться к анализатору "
                 f"по адресу {self._address}"
             )
-            QMessageBox.warning(None, 'Ошибка подключения', message)
             raise ConnectionError(f'{message}: {e}') from e
         except Exception as e:
             if self._resource:

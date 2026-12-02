@@ -6,7 +6,8 @@ class ControlsMixin:
 
     Предполагается, что у окна есть:
     - self.sec_instr / self.sec_rbw / self.sec_freq / self.sec_ampl /
-      self.sec_sweep / self.sec_mrk (создаются в gui.settings.set_layout_left);
+      self.sec_sweep / self.sec_mrk
+      (создаются в panels_mixin.settings_left_panel);
     - self._trace_worker (создаётся ConnectionMixin.preparation_variables);
     - self._marker_centered (инициализируется до первого _send_cmd).
     """
@@ -14,7 +15,7 @@ class ControlsMixin:
     def initialization_form_elements_connect(self) -> None:
         """Присвоить короткие ссылки на виджеты секции подключения.
 
-        Должен вызываться после set_layout_left: берёт виджеты по ключам
+        Должен вызываться после settings_left_panel: берёт виджеты по ключам
         из словаря self.sec_instr.widgets.
         """
         self.tb_ip_analyzer = self.sec_instr.widgets['tb_ip_analyzer']
@@ -25,7 +26,7 @@ class ControlsMixin:
         """Присвоить короткие ссылки на виджеты управления анализатором.
 
         Заполняет атрибуты для секций RBW/VBW, Частоты, Амплитуды, Sweep
-        и Markers. Вызывать после set_layout_left, до signal_connection
+        и Markers. Вызывать после settings_left_panel, до signal_connection
         и _apply_state_params.
 
         В конце приводит контролы анализатора в заблокированное
