@@ -41,7 +41,9 @@ _COLORS_LIGHT = {
     'marker_1': '#b83dc4',          # маркер М1
     'marker_2': '#00a0a0',          # маркер М2
     'marker_label_text': '#ffffff',  # текст ярлычка маркера
+    # --- таблица результатов ---
     'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
+    'gridline': '#ebebeb',   # сетка таблиц: светлее рамок контролов
 }
 
 _COLORS_DARK = {
@@ -73,7 +75,9 @@ _COLORS_DARK = {
     'marker_1': '#d95fd9',          # фиолетовый чуть светлее
     'marker_2': '#2fc4c4',          # бирюзовый чуть светлее
     'marker_label_text': '#ffffff',  # ярлык с цветной заливкой — белый ок
+    # --- таблица результатов ---
     'm1_row_highlight': '#4a4426',  # тёмная горчица вместо светлой #fff9c4
+    'gridline': '#3a3a3a',   # сетка таблиц: светлее рамок контролов
 }
 
 light_theme = True if LIGHT is None else LIGHT
@@ -140,6 +144,10 @@ PLOT_GRID_WIDTH = 1
 
 PLOT_N_HGRID_LINES = 20       # горизонтальных линий сетки
 PLOT_N_VGRID_LINES = 9        # вертикальных
+
+# --- Таблицы результатов ---------------------------------------------------
+
+GRIDLINE_COLOR = C['gridline']
 
 
 # --- Функции стиля ---------------------------------------------------------
@@ -592,7 +600,7 @@ class Style(StrEnum):
         f"color: {CTRL_ENABLE_TEXT};"
         f"selection-background-color: {SELECT_COLOR_BG};"
         f"selection-color: {COLOR_BG};"
-        f"gridline-color: {BORDER_CTRL_COLOR};"
+        f"gridline-color: {GRIDLINE_COLOR};"
         "}"
     )
     # Тёмная тема: заголовки красим сами — системного «родного» вида нет
