@@ -188,6 +188,8 @@ class PanelsMixin:
 
         # Метод 1: таблица и обработчики (Method1Mixin)
         self.settings_method_1()
+        # Метод 2: таблица и обработчики (Method2Mixin)
+        self.settings_method_2()
 
     def _add_method_section(self, title: str) -> CollapsibleSection:
         """Создать одну секцию метода: свёрнутая, прижата к верху панели."""

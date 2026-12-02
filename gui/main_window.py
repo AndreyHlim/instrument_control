@@ -9,6 +9,7 @@ from gui.mixins.connection_mixin import ConnectionMixin
 from gui.mixins.controls_mixin import ControlsMixin
 from gui.mixins.markers_mixin import MarkersMixin
 from gui.mixins.methods.method1 import Method1Mixin
+from gui.mixins.methods.method2 import Method2Mixin
 from gui.mixins.panels_mixin import PanelsMixin
 from gui.mixins.plot_actions_mixin import PlotActionsMixin
 from gui.mixins.plot_mixin import PlotMixin
@@ -40,7 +41,7 @@ class MainWindow(
     QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
     ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
-    Method1ResultsMixin, Method1Mixin,
+    Method1ResultsMixin, Method2Mixin, Method1Mixin,
 ):
     def __init__(self):
         super().__init__()
