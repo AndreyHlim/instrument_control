@@ -31,7 +31,7 @@ class ResultsMixin:
     RESULTS_COLLAPSED = True   # True — стартовать свёрнутым
 
     # Номер метода -> имя метода-рендера на окне
-    RES_RENDERERS = {1: 'results_refresh_m1'}
+    RES_RENDERERS = {1: 'results_refresh_m1', 2: 'results_refresh_m2'}
 
     def settings_results(self) -> None:
         """Обернуть widget_4 в секцию с графиком результатов."""
@@ -145,6 +145,10 @@ class ResultsMixin:
         # Сценическая надпись рендера метода 1: не удаляется, а прячется —
         # при следующем refresh рендер покажет её заново
         lbl = getattr(self, '_m1_res_label', None)
+        if lbl is not None:
+            lbl.setVisible(False)
+        # Сценическая надпись рендера метода 2 — прячется так же
+        lbl = getattr(self, '_m2_res_label', None)
         if lbl is not None:
             lbl.setVisible(False)
 

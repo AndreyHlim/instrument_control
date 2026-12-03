@@ -10,7 +10,7 @@ SECTION_M2 — верхняя часть (кнопки файлов, режим 
 зависят от выбранного режима — их перезаписывает миксин (setText).
 """
 
-from constants import TRACE_ACC
+from constants import DETECTORS_FSVA, TRACE_ACC
 from gui.mixins.methods.settings import METHOD2
 from gui.styles import Style
 
@@ -98,28 +98,37 @@ SECTION_M2 = [
 
 SECTION_M2_BOTTOM = [
     {
-        'label': 'S:',
-        'type': 'hbox',
-        'items': [
+        'widgets': [
             {
                 'type': 'label',
-                'text': 'RBW, Гц:',
-                'align': 'right',
+                'text': 'RBW, Гц: S:',
             },
             {
                 'type': 'combo',
                 'key': 'm2_rbw_s',
                 'items': [str(v) for v in METHOD2['rbw']],
                 'style': Style.COMBO_BOX,
+                'stretch': 1,
             },
             {
                 'type': 'label',
-                'text': 'накоплений:',
-                'align': 'right',
+                'text': 'N:',
+            },
+            {
+                'type': 'combo',
+                'key': 'm2_rbw_n',
+                'items': [str(v) for v in METHOD2['rbw']],
+                'style': Style.COMBO_BOX,
+                'stretch': 1,
+            },
+            {
+                'type': 'label',
+                'key': 'm2_lbl_acc',
+                'text': 'Накоплений:',
             },
             {
                 'type': 'double',
-                'key': 'm2_accum_s',
+                'key': 'm2_acc_count',
                 'min': 1,
                 'max': 20,
                 'value': 3,
@@ -130,36 +139,34 @@ SECTION_M2_BOTTOM = [
         ],
     },
     {
-        'label': 'N:',
-        'type': 'hbox',
-        'items': [
+        'widgets': [
             {
                 'type': 'label',
-                'text': 'RBW, Гц:',
-                'align': 'right',
+                'key': 'm2_lbl_det',
+                'text': 'Детектор:',
             },
             {
                 'type': 'combo',
-                'key': 'm2_rbw_n',
-                'items': [str(v) for v in METHOD2['rbw']],
+                'key': 'm2_det',
                 'style': Style.COMBO_BOX,
+                'items': list(DETECTORS_FSVA),
+                'value': list(DETECTORS_FSVA)[1],
+                'stretch': 1,
             },
             {
                 'type': 'label',
-                'text': 'накоплений:',
-                'align': 'right',
+                'key': 'm2_lbl_acc',
+                'text': 'Накопление:',
             },
             {
-                'type': 'double',
-                'key': 'm2_accum_n',
-                'min': 1,
-                'max': 20,
-                'value': 3,
-                'decimals': 0,
-                'step': 1,
-                'style': Style.SPIN_BOX,
+                'type': 'combo',
+                'key': 'm2_acc',
+                'items': list(TRACE_ACC)[:4],
+                'value': 'Average',
+                'style': Style.COMBO_BOX,
+                'stretch': 1,
             },
-        ],
+        ]
     },
     {
         'label': None,
@@ -170,29 +177,32 @@ SECTION_M2_BOTTOM = [
                 'key': 'm2_s',
                 'text': 'S',
                 'style': Style.H_20,
-                'stretch': 1,
+                'stretch': 1
             },
             {
                 'type': 'button',
                 'key': 'm2_n',
                 'text': 'N',
                 'style': Style.H_20,
-                'stretch': 1,
+                'stretch': 1
             },
             {
                 'type': 'button',
                 'key': 'm2_stop',
                 'text': 'Стоп',
                 'style': Style.H_20,
-                'stretch': 1,
+                'stretch': 1
             },
             {
-                'type': 'combo',
-                'key': 'm2_acc',
-                'items': list(TRACE_ACC)[:4],
-                'value': 'Max Hold',
-                'style': Style.COMBO_BOX,
-                'stretch': 2,
+                'type': 'checkbox',
+                'key': 'm2_sel_only',
+                'text': 'Select',
+            },
+            {
+                'type': 'checkbox',
+                'key': 'm2_screens',
+                'text': 'Screen',
+                'value': True,
             },
         ],
     },
