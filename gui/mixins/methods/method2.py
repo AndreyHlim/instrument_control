@@ -4,16 +4,19 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QBrush, QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHeaderView,
-                             QMessageBox, QSizePolicy, QTableWidget,
-                             QTableWidgetItem)
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame,
+                             QHBoxLayout, QHeaderView, QMessageBox,
+                             QSizePolicy, QTableWidget, QTableWidgetItem)
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, TRACE_ACC, TRACE_HOLD,
                        TRACE_OFF, TRACE_ON)
 from gui.controls.methods.method_2 import SECTION_M2_BOTTOM
 from gui.mixins.methods.settings import METHOD2
-from gui.styles import M1_ROW_H, M2_HDR_H, Style
+from gui.styles import M1_ROW_H, M2_HDR_H, M2_IND_COLORS, Style
 
+# ------------------------------------------------------------------
+# Константы и вспомогательные функции метода 2
+# ------------------------------------------------------------------
 _M2_MODE_KEYS = ('mode1', 'mode2', 'mode3')
 _M2_POS_KEYS = ('m2_pos0', 'm2_pos1', 'm2_pos2')
 
@@ -21,6 +24,20 @@ _M2_POS_KEYS = ('m2_pos0', 'm2_pos1', 'm2_pos2')
 def _m2_pos_texts(mode: str) -> list[str]:
     """Тексты радиокнопок «Положение» для режима mode."""
     return METHOD2['pos_mode_3' if mode == 'mode3' else 'pos_mode_1_2']
+
+
+def _m2_is_filled(v: str) -> bool:
+    """Ячейка с данными: непустая и не нулевая.
+
+    '0', '0.00' (и '0,00' на всякий случай) — тоже пусто: правило
+    сохранения пишет в файл 0 вместо пустой ячейки.
+    """
+    if not v:
+        return False
+    try:
+        return float(v.replace(',', '.')) != 0.0
+    except ValueError:
+        return True
 
 
 class Method2Mixin:
@@ -51,7 +68,12 @@ class Method2Mixin:
     _M2_GEN_SETTLE_MS = 100   # пауза после включения генератора до пакета
     _M2_FILE_COLS_12 = 13   # столбцов в файле режимов 1/2: частота + 12
     _M2_FILE_COLS_3 = 7     # столбцов в файле режима 3: частота + 6
+    _M2_IND_H = 12          # обычная высота пиктограммы, px
+    _M2_IND_ACTIVE_H = 15   # измеряемая: +3 px, нижний край на месте
 
+    # ------------------------------------------------------------------
+    # Сборка секции
+    # ------------------------------------------------------------------
     def settings_method_2(self) -> None:
         """Собрать содержимое секции: верх, таблица, низ, привязки.
 
@@ -66,6 +88,7 @@ class Method2Mixin:
             (mode, pos): [['', ''] for _ in METHOD2['freqs']]
             for mode in _M2_MODE_KEYS for pos in range(3)
         }
+        self.sec_method_2.add_row_layout('', self._m2_build_indicator_row())
         self._m2_table = QTableWidget(len(METHOD2['freqs']), 3)
         self._setup_m2_table()
         self.sec_method_2.add_row_layout('', self._m2_table)
@@ -74,20 +97,25 @@ class Method2Mixin:
         self._m2_update_pos_texts()
         self._m2_refresh_table()
 
-    # --- Таблица и контролы ------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Таблица и контролы
+    # ------------------------------------------------------------------
     def _setup_m2_table(self) -> None:
         """Поведение таблицы: фиксированные строки, равные колонки."""
         t = self._m2_table
-        t.setStyleSheet(Style.TABLE_BOX)
+        t.setStyleSheet(Style.TABLE_BOX + '\n' + Style.TEXT_BOX)
         t.setSizePolicy(QSizePolicy.Policy.Expanding,
                         QSizePolicy.Policy.Expanding)
-        # Редактирование отключено: данные попадают только измерением
-        # или загрузкой файла — модель _m2_data и таблица не разъезжаются
-        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Правка разрешена только колонкам 2 и 3 (частота — константа);
+        # редактор открывается двойным щелчком, F2 и набором с клавиатуры
+        t.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
+                          | QAbstractItemView.EditTrigger.EditKeyPressed
+                          | QAbstractItemView.EditTrigger.AnyKeyPressed)
         t.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows)
         t.itemSelectionChanged.connect(self._m2_res_update_selection)
+        t.cellClicked.connect(self._m2_freq_clicked)
+        t.cellDoubleClicked.connect(self._m2_freq_double_clicked)
         hh = t.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         hh.setHighlightSections(False)
@@ -95,13 +123,18 @@ class Method2Mixin:
         vh = t.verticalHeader()
         vh.setMinimumSectionSize(M1_ROW_H)
         vh.setDefaultSectionSize(M1_ROW_H)
-        t.setMinimumHeight(418)
+        t.setMinimumHeight(464)
         align = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
         for r, f in enumerate(METHOD2['freqs']):
             for c, text in enumerate((str(f), '', '')):
                 it = QTableWidgetItem(text)
                 it.setTextAlignment(align)
+                if c == 0:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 t.setItem(r, c, it)
+        # itemChanged подключаем ПОСЛЕ создания элементов: setItem сам
+        # порождает itemChanged, а обработчик опирается на готовую таблицу
+        t.itemChanged.connect(self._m2_item_changed)
 
     def _wire_m2_controls(self) -> None:
         """Подсказки и обработчики."""
@@ -135,8 +168,9 @@ class Method2Mixin:
         for key in _M2_POS_KEYS:
             w[key].toggled.connect(self._m2_pos_toggled)
 
-    # --- Режим и положение --------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Режим и положение
+    # ------------------------------------------------------------------
     def _m2_mode_toggled(self, checked: bool) -> None:
         if not checked:
             return
@@ -161,19 +195,74 @@ class Method2Mixin:
         for key, text in zip(_M2_POS_KEYS, _m2_pos_texts(self._m2_mode)):
             w[key].setText(text)
 
+    @staticmethod
+    def _m2_pos_text(mode: str, pos: int) -> str:
+        """Текст положения: METHOD2['pos_mode_1_2'] для режимов 1/2,
+        METHOD2['pos_mode_3'] для режима 3."""
+        return (METHOD2['pos_mode_3'][pos] if mode == 'mode3'
+                else METHOD2['pos_mode_1_2'][pos])
+
+    # ------------------------------------------------------------------
+    # Таблица: отображение и ручная правка
+    # ------------------------------------------------------------------
     def _m2_refresh_table(self) -> None:
         """Заголовки и значения колонок 1/2 — из хранилища."""
         t = self._m2_table
         idx = _M2_MODE_KEYS.index(self._m2_mode) + 1
         t.setHorizontalHeaderLabels(METHOD2[f'header_table_{idx}'])
+        t.blockSignals(True)
         for r, (v1, v2) in enumerate(self._m2_data[(self._m2_mode,
                                                     self._m2_pos)]):
             t.item(r, 1).setText(v1)
             t.item(r, 2).setText(v2)
+        t.blockSignals(False)
         self._results_refresh()
+        self._m2_update_indicators()
 
-    # --- Очистка -----------------------------------------------------------
+    def _m2_item_changed(self, item: QTableWidgetItem) -> None:
+        """Правка ячейки колонок 2/3: разобрать ввод и записать в
+        _m2_data. Пустое и нулевое — по общему правилу «данных нет».
+        Нечисловое — тихий откат к прежнему значению."""
+        col = item.column()
+        if col == 0:
+            return
+        text = item.text().strip().replace(',', '.')
+        value = ''
+        if text:
+            try:
+                value = f'{float(text):.2f}'
+            except ValueError:
+                self._m2_refresh_table()   # откат: хранилище не менялось
+                return
+        key = (self._m2_mode, self._m2_pos)
+        old = self._m2_data[key][item.row()][col - 1]
+        if value == old:
+            return   # ничего не поменялось (подсветка, чужие setText) — мимо
+        self._m2_data[key][item.row()][col - 1] = value
+        self._m2_refresh_table()
 
+    def _m2_set_row_highlight(self, row: int | None) -> None:
+        """Подсветить строку row мягким жёлтым (None — снять)."""
+        t = self._m2_table
+        if self._m2_hl_row is not None and self._m2_hl_row < t.rowCount():
+            for c in range(3):
+                it = t.item(self._m2_hl_row, c)
+                if it is not None:
+                    it.setData(Qt.ItemDataRole.BackgroundRole, None)
+        self._m2_hl_row = None
+        if row is None or row >= t.rowCount():
+            return
+        brush = QBrush(QColor(Style.M1_ROW_HIGHLIGHT))
+        for c in range(3):
+            it = t.item(row, c)
+            if it is not None:
+                it.setData(Qt.ItemDataRole.BackgroundRole, brush)
+        self._m2_hl_row = row
+        self._m2_res_update_selection()
+
+    # ------------------------------------------------------------------
+    # Очистка
+    # ------------------------------------------------------------------
     def _m2_clear_clicked(self) -> None:
         mode_name = METHOD2[self._m2_mode]
         pos_text = _m2_pos_texts(self._m2_mode)[self._m2_pos]
@@ -187,8 +276,9 @@ class Method2Mixin:
             row[0] = row[1] = ''
         self._m2_refresh_table()
 
-    # --- Загрузка файла ------------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Загрузка файла
+    # ------------------------------------------------------------------
     def _m2_open_clicked(self) -> None:
         """Загрузка результатов: все режимы и положения сразу.
 
@@ -319,16 +409,9 @@ class Method2Mixin:
         """Сравнение частоты файла со значением freqs (int)."""
         return abs(a - float(b)) <= max(1e-9, abs(float(b)) * 1e-12)
 
-    # --- Сохранение ---------------------------------------------------------
-
-    def _m2_txt_paths(self, folder: str, stem: str) -> tuple[str, str]:
-        """Пути пары txt-файлов (как их пишет _m2_write_txt)."""
-        folder = os.path.normpath(folder)
-        prefix12 = f"{METHOD2['mode1']}{METHOD2['mode2']}_"
-        prefix3 = f"{METHOD2['mode3']}_"
-        return (os.path.join(folder, f'{prefix12}{stem}.txt'),
-                os.path.join(folder, f'{prefix3}{stem}.txt'))
-
+    # ------------------------------------------------------------------
+    # Сохранение
+    # ------------------------------------------------------------------
     def _m2_save_clicked(self) -> None:
         """Сохранить все режимы и положения в два TXT-файла.
 
@@ -336,7 +419,7 @@ class Method2Mixin:
         из METHOD2: файл режимов 1/2 — '<mode1><mode2>_<имя>.txt',
         файл режима 3 — '<mode3>_<имя>.txt'. Дробная часть — запятая.
         """
-        if not any(v for rows in self._m2_data.values()
+        if not any(_m2_is_filled(v) for rows in self._m2_data.values()
                    for row in rows for v in row):
             QMessageBox.information(self, 'Сохранение результатов',
                                     'Все таблицы пусты — сохранять нечего.')
@@ -367,6 +450,14 @@ class Method2Mixin:
         QMessageBox.information(self, 'Сохранение результатов',
                                 f'Сохранены файлы:\n{files[0]}\n{files[1]}')
 
+    def _m2_txt_paths(self, folder: str, stem: str) -> tuple[str, str]:
+        """Пути пары txt-файлов (как их пишет _m2_write_txt)."""
+        folder = os.path.normpath(folder)
+        prefix12 = f"{METHOD2['mode1']}{METHOD2['mode2']}_"
+        prefix3 = f"{METHOD2['mode3']}_"
+        return (os.path.join(folder, f'{prefix12}{stem}.txt'),
+                os.path.join(folder, f'{prefix3}{stem}.txt'))
+
     def _m2_txt_lines(self) -> tuple[list[str], list[str]]:
         """Строки пары txt: режимы 1/2 и режим 3.
 
@@ -394,6 +485,31 @@ class Method2Mixin:
             lines3.append('\t'.join(row3))
         return lines12, lines3
 
+    @staticmethod
+    def _m2_txt_header() -> tuple[list[str], list[str]]:
+        """Строки заголовков пары txt-файлов.
+
+        Первый столбец — константа «Частота, Гц»; для колонок значений —
+        элементы header_table_1/2/3 (первый элемент этих ключей —
+        заголовок частоты, он не нужен). Имя колонки повторяется на
+        каждое из трёх положений — в порядке столбцов данных.
+        """
+
+        def cols(idx: int) -> list[str]:
+            h = METHOD2[f'header_table_{idx}']
+            return h[1:] if len(h) == 3 else list(h)
+
+        head12, head3 = ['Частота, Гц'], ['Частота, Гц']
+        for mode in ('mode1', 'mode2'):
+            idx = ('mode1', 'mode2').index(mode) + 1
+            c = cols(idx)
+            for col in (1, 2):
+                head12.extend([c[col - 1]] * 3)
+        c3 = cols(3)
+        for col in (1, 2):
+            head3.extend([c3[col - 1]] * 3)
+        return head12, head3
+
     def _m2_write_txt(self, folder: str, stem: str) -> tuple[str, str] | None:
         """Записать пару txt-файлов; None — сбой (причина в консоли)."""
         file12, file3 = self._m2_txt_paths(folder, stem)
@@ -408,6 +524,9 @@ class Method2Mixin:
             return None
         return file12, file3
 
+    # ------------------------------------------------------------------
+    # Прогон измерений: запуск
+    # ------------------------------------------------------------------
     def _m2_s_clicked(self) -> None:
         """Измерить сигналы: генератор НЧ поёт на частоте каждой строки."""
         self._m2_start_seq('S')
@@ -508,6 +627,7 @@ class Method2Mixin:
                               getattr(self, f'trc_{t}_acc').currentText())
                           for t in (1, 2)},
         }
+        self._m2_update_indicators()
 
         # Маркер 1 — на середину текущего окна, как в методе 1:
         # hold, без автопика, 0.5 доли; прежнее состояние вернёт _m2_finish
@@ -632,116 +752,9 @@ class Method2Mixin:
         """Частота строки в Гц (METHOD2['freqs'] хранятся в герцах)."""
         return float(METHOD2['freqs'][row])
 
-    def _m2_save_screenshot(self) -> None:
-        """Сохранить/дополнить снимок по частоте строки (галочка Screen).
-
-        Механика метода 1: файл '<m2_частота>.json' в рабочей папке;
-        в снимок идёт только измеряемая сейчас трасса, ключи чужой
-        трассы из существующего файла сохраняются. Сбой записи не
-        роняет измерение.
-        """
-        if not self.sec_method_2.widgets['m2_screens'].isChecked():
-            return
-        seq = self._m2_seq
-        if seq is None or seq['freq_hz'] is None:
-            return
-        path = self._m2_snap_path(
-            seq['freq_hz'], seq['mode'], seq['pos'], 'json')
-        fresh = self._build_json_payload(self._collect_export_data())
-
-        other = 3 - seq['trace']   # 2 при измерении S, 1 при N
-        fresh.pop('trace_0', None)
-        fresh.pop('trc_0_data', None)
-        fresh.pop(f'trace_{other}', None)
-        fresh.pop(f'trc_{other}_data', None)
-
-        existing = None
-        if os.path.exists(path):
-            try:
-                with open(path, encoding='utf-8') as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    existing = loaded
-            except (OSError, json.JSONDecodeError) as exc:
-                print(f'[M2] снимок {path} не читается, перезаписываю: {exc}')
-
-        if existing is None:
-            payload = fresh
-        else:
-            payload = existing
-            payload.pop('trace_0', None)
-            payload.pop('trc_0_data', None)
-            payload.update(fresh)
-
-        try:
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(payload, f, ensure_ascii=False, indent=1)
-        except OSError as exc:
-            print(f'[M2] снимок {path} не записан: {exc}')
-
-        self._m2_save_png()
-
-    def _m2_save_png(self) -> None:
-        """Скриншот графика рядом со снимком json (метод 2).
-
-        Сохраняется, когда на графике обе доп. трассы с данными:
-        измеряемая и чужая (Hold-кривая из снимка) — момент сравнения
-        сигнал/шум. Имя '<m2_частота>.png'.
-        """
-        seq = self._m2_seq
-        if seq is None or seq['freq_hz'] is None:
-            return
-        path = self._m2_snap_path(
-            seq['freq_hz'], seq['mode'], seq['pos'], 'png')
-        entries = self._acc_entries()
-        if any(entries[n]['arr'] is None or entries[n]['curve'] is None
-               for n in (1, 2)):
-            return
-        try:
-            self.plotWidget.grab().save(path)
-        except (OSError, RuntimeError) as exc:
-            print(f'[M2] скриншот {path} не записан: {exc}')
-
-    def _m2_show_other_trace(self) -> None:
-        """Показать чужую трассу из снимка на время прогона (как в методе 1).
-
-        При измерении S — трасса N из файла '<m2_частота>.json', при
-        измерении N — трасса S. Файла или данных в нём нет — трасса
-        выключается. Сигналы комбобокса глушатся: программная смена
-        режима не должна сбрасывать буферы и трогать маркеры.
-        """
-        seq = self._m2_seq
-        other = 3 - seq['trace']
-        self._acc_clear(other)
-        combo_on = getattr(self, f'trc_{other}_on', None)
-        if combo_on is None:
-            return
-        path = self._m2_snap_path(
-            seq['freq_hz'], seq['mode'], seq['pos'], 'json')
-        data, acc_code = [], None
-        if os.path.exists(path):
-            try:
-                with open(path, encoding='utf-8') as f:
-                    p = json.load(f)
-                if isinstance(p, dict):
-                    data = p.get(f'trc_{other}_data') or []
-                    desc = p.get(f'trace_{other}') or {}
-                    acc_code = desc.get('trc_acc')
-            except (OSError, json.JSONDecodeError) as exc:
-                print(f'[M2] снимок {path} не читается: {exc}')
-
-        combo_on.blockSignals(True)
-        combo_on.setCurrentText(TRACE_HOLD if data else TRACE_OFF)
-        combo_on.blockSignals(False)
-        if not data:
-            return
-        self._load_hold_trace(
-            other, [row[0] for row in data], [row[1] for row in data])
-        if acc_code in ADD_TRACE_MODE.values():
-            self._acc_entries()[other]['kind'] = acc_code
-        self._update_acc_legend()
-
-    # --- Адаптер к секции «Управление генератором НЧ» -----------------------
+    # ------------------------------------------------------------------
+    # Адаптер к секции «Управление генератором НЧ»
+    # ------------------------------------------------------------------
     # Работает с публичным состоянием SingenMixin: активный источник
     # (_singen_src), флаг звучания (_singen_playing), поля секции.
 
@@ -779,8 +792,9 @@ class Method2Mixin:
             self.on_singen_output_changed(False)  # стоп + разблокировка радио
         return True
 
-    # --- Машина фаз ---------------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Машина фаз прогона
+    # ------------------------------------------------------------------
     def _m2_next_frequency(self) -> None:
         """Очередная частота: только set_cf; генератор — после настройки."""
         seq = self._m2_seq
@@ -1008,6 +1022,7 @@ class Method2Mixin:
                 f'обработано частот — {len(seq["rows"])}.')
 
     def _m2_seq_lock_ui(self, locked: bool) -> None:
+        """Замок интерфейса на время прогона: секция, генератор, прибор."""
         w = self.sec_method_2.widgets
         for key in ('m2_open', 'm2_save', 'm2_clear', 'm2_s', 'm2_n',
                     'm2_acc_count', 'm2_det', 'm2_acc',
@@ -1026,56 +1041,117 @@ class Method2Mixin:
             self.radio_src_ext.setEnabled(
                 not self._singen_playing and self._singen is not None)
 
-    def _m2_set_row_highlight(self, row: int | None) -> None:
-        """Подсветить строку row мягким жёлтым (None — снять)."""
-        t = self._m2_table
-        if self._m2_hl_row is not None and self._m2_hl_row < t.rowCount():
-            for c in range(3):
-                it = t.item(self._m2_hl_row, c)
-                if it is not None:
-                    it.setData(Qt.ItemDataRole.BackgroundRole, None)
-        self._m2_hl_row = None
-        if row is None or row >= t.rowCount():
-            return
-        brush = QBrush(QColor(Style.M1_ROW_HIGHLIGHT))
-        for c in range(3):
-            it = t.item(row, c)
-            if it is not None:
-                it.setData(Qt.ItemDataRole.BackgroundRole, brush)
-        self._m2_hl_row = row
-        self._m2_res_update_selection()
+    # ------------------------------------------------------------------
+    # Снимки (галочка Screen) и чужая трасса
+    # ------------------------------------------------------------------
+    def _m2_save_screenshot(self) -> None:
+        """Сохранить/дополнить снимок по частоте строки (галочка Screen).
 
-    @staticmethod
-    def _m2_txt_header() -> tuple[list[str], list[str]]:
-        """Строки заголовков пары txt-файлов.
-
-        Первый столбец — константа «Частота, Гц»; для колонок значений —
-        элементы header_table_1/2/3 (первый элемент этих ключей —
-        заголовок частоты, он не нужен). Имя колонки повторяется на
-        каждое из трёх положений — в порядке столбцов данных.
+        Механика метода 1: файл '<m2_частота>.json' в рабочей папке;
+        в снимок идёт только измеряемая сейчас трасса, ключи чужой
+        трассы из существующего файла сохраняются. Сбой записи не
+        роняет измерение.
         """
+        if not self.sec_method_2.widgets['m2_screens'].isChecked():
+            return
+        seq = self._m2_seq
+        if seq is None or seq['freq_hz'] is None:
+            return
+        path = self._m2_snap_path(
+            seq['freq_hz'], seq['mode'], seq['pos'], 'json')
+        fresh = self._build_json_payload(self._collect_export_data())
 
-        def cols(idx: int) -> list[str]:
-            h = METHOD2[f'header_table_{idx}']
-            return h[1:] if len(h) == 3 else list(h)
+        other = 3 - seq['trace']   # 2 при измерении S, 1 при N
+        fresh.pop('trace_0', None)
+        fresh.pop('trc_0_data', None)
+        fresh.pop(f'trace_{other}', None)
+        fresh.pop(f'trc_{other}_data', None)
 
-        head12, head3 = ['Частота, Гц'], ['Частота, Гц']
-        for mode in ('mode1', 'mode2'):
-            idx = ('mode1', 'mode2').index(mode) + 1
-            c = cols(idx)
-            for col in (1, 2):
-                head12.extend([c[col - 1]] * 3)
-        c3 = cols(3)
-        for col in (1, 2):
-            head3.extend([c3[col - 1]] * 3)
-        return head12, head3
+        existing = None
+        if os.path.exists(path):
+            try:
+                with open(path, encoding='utf-8') as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f'[M2] снимок {path} не читается, перезаписываю: {exc}')
 
-    @staticmethod
-    def _m2_pos_text(mode: str, pos: int) -> str:
-        """Текст положения: METHOD2['pos_mode_1_2'] для режимов 1/2,
-        METHOD2['pos_mode_3'] для режима 3."""
-        return (METHOD2['pos_mode_3'][pos] if mode == 'mode3'
-                else METHOD2['pos_mode_1_2'][pos])
+        if existing is None:
+            payload = fresh
+        else:
+            payload = existing
+            payload.pop('trace_0', None)
+            payload.pop('trc_0_data', None)
+            payload.update(fresh)
+
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(payload, f, ensure_ascii=False, indent=1)
+        except OSError as exc:
+            print(f'[M2] снимок {path} не записан: {exc}')
+
+        self._m2_save_png()
+
+    def _m2_save_png(self) -> None:
+        """Скриншот графика рядом со снимком json (метод 2).
+
+        Сохраняется, когда на графике обе доп. трассы с данными:
+        измеряемая и чужая (Hold-кривая из снимка) — момент сравнения
+        сигнал/шум. Имя '<m2_частота>.png'.
+        """
+        seq = self._m2_seq
+        if seq is None or seq['freq_hz'] is None:
+            return
+        path = self._m2_snap_path(
+            seq['freq_hz'], seq['mode'], seq['pos'], 'png')
+        entries = self._acc_entries()
+        if any(entries[n]['arr'] is None or entries[n]['curve'] is None
+               for n in (1, 2)):
+            return
+        try:
+            self.plotWidget.grab().save(path)
+        except (OSError, RuntimeError) as exc:
+            print(f'[M2] скриншот {path} не записан: {exc}')
+
+    def _m2_show_other_trace(self) -> None:
+        """Показать чужую трассу из снимка на время прогона (как в методе 1).
+
+        При измерении S — трасса N из файла '<m2_частота>.json', при
+        измерении N — трасса S. Файла или данных в нём нет — трасса
+        выключается. Сигналы комбобокса глушатся: программная смена
+        режима не должна сбрасывать буферы и трогать маркеры.
+        """
+        seq = self._m2_seq
+        other = 3 - seq['trace']
+        self._acc_clear(other)
+        combo_on = getattr(self, f'trc_{other}_on', None)
+        if combo_on is None:
+            return
+        path = self._m2_snap_path(
+            seq['freq_hz'], seq['mode'], seq['pos'], 'json')
+        data, acc_code = [], None
+        if os.path.exists(path):
+            try:
+                with open(path, encoding='utf-8') as f:
+                    p = json.load(f)
+                if isinstance(p, dict):
+                    data = p.get(f'trc_{other}_data') or []
+                    desc = p.get(f'trace_{other}') or {}
+                    acc_code = desc.get('trc_acc')
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f'[M2] снимок {path} не читается: {exc}')
+
+        combo_on.blockSignals(True)
+        combo_on.setCurrentText(TRACE_HOLD if data else TRACE_OFF)
+        combo_on.blockSignals(False)
+        if not data:
+            return
+        self._load_hold_trace(
+            other, [row[0] for row in data], [row[1] for row in data])
+        if acc_code in ADD_TRACE_MODE.values():
+            self._acc_entries()[other]['kind'] = acc_code
+        self._update_acc_legend()
 
     def _m2_snap_dir(self, mode: str, pos: int, ensure: bool) -> str:
         """Подпапка снимков: <рабочая папка>\\<режим>\\<положение>.
@@ -1111,3 +1187,84 @@ class Method2Mixin:
         d = self._m2_snap_dir(mode, pos, ensure=(ext == 'json'))
         return os.path.join(d, f'{self._m2_snap_name(freq_hz, mode, pos)}'
                             f'.{ext}')
+
+    # ------------------------------------------------------------------
+    # Индикаторы заполненности таблиц
+    # ------------------------------------------------------------------
+    def _m2_state(self, mode: str, pos: int) -> str:
+        """Состояние таблицы (режим, положение): full/part/empty."""
+        rows = self._m2_data[(mode, pos)]
+        filled = sum(1 for row in rows for v in row if _m2_is_filled(v))
+        if not filled:
+            return 'empty'
+        return 'full' if filled == len(rows) * 2 else 'part'
+
+    def _m2_build_indicator_row(self) -> QHBoxLayout:
+        """Ряд из 9 пиктограмм во всю ширину таблицы: по одной на каждую
+        комбинацию режима и положения. Квадратики растянуты равными
+        долями; цвет обновляет _m2_update_indicators."""
+        self._m2_ind: dict[tuple[str, int], QFrame] = {}
+        lay = QHBoxLayout()
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(2)
+        for mode in _M2_MODE_KEYS:
+            for pos in range(3):
+                fr = QFrame()
+                fr.setFixedHeight(12)
+                fr.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                 QSizePolicy.Policy.Fixed)
+                fr.setCursor(Qt.CursorShape.PointingHandCursor)
+                fr.mousePressEvent = (
+                    lambda event, m=mode, p=pos: self._m2_ind_clicked(m, p))
+                self._m2_ind[(mode, pos)] = fr
+                lay.addWidget(fr, 0, Qt.AlignmentFlag.AlignBottom)
+        return lay
+
+    def _m2_update_indicators(self) -> None:
+        """Перекрасить пиктограммы по текущему _m2_data; измеряемая
+        сейчас таблица — выше остальных."""
+        seq = getattr(self, '_m2_seq', None)
+        active = (seq['mode'], seq['pos']) if seq is not None else None
+        for (mode, pos), fr in self._m2_ind.items():
+            h = self._M2_IND_ACTIVE_H if (mode, pos) == active \
+                else self._M2_IND_H
+            fr.setFixedHeight(h)
+            color = M2_IND_COLORS[self._m2_state(mode, pos)]
+            fr.setToolTip(f'{METHOD2[mode]}, {self._m2_pos_text(mode, pos)}')
+            fr.setStyleSheet(
+                f'QFrame {{ background-color: {color};border: 0px; }}')
+
+    def _m2_ind_clicked(self, mode: str, pos: int) -> None:
+        """Клик по пиктограмме: переключить на таблицу этого режима
+        и положения (радиокнопками — как будто щёлкнули их сами)."""
+        if getattr(self, '_m2_seq', None) is not None:
+            return   # во время прогона интерфейс под замком — и тут тоже
+        w = self.sec_method_2.widgets
+        w[f'm2_{mode}'].setChecked(True)
+        w[_M2_POS_KEYS[pos]].setChecked(True)
+
+    # ------------------------------------------------------------------
+    # Клик по ячейке частоты: генератор НЧ (клик), анализатор (двойной)
+    # ------------------------------------------------------------------
+    def _m2_freq_clicked(self, row: int, col: int) -> None:
+        """Клик по ячейке частоты: настроить генератор НЧ."""
+        if col != 0:
+            return
+        if getattr(self, '_m2_seq', None) is not None:
+            return   # посреди прогона управление частотами под замком
+        hz = float(METHOD2['freqs'][row])
+        lo, hi = self.tb_freq_sin.minimum(), self.tb_freq_sin.maximum()
+        if not lo <= hz <= hi:
+            QMessageBox.warning(
+                self, 'Метод измерений 2',
+                f'Частота {hz:.0f} Гц вне диапазона генератора НЧ '
+                f'({lo:.0f}…{hi:.0f} Гц) — значение не установлено.')
+            return
+        self.tb_freq_sin.setValue(hz)
+
+    def _m2_freq_double_clicked(self, row: int, col: int) -> None:
+        """Двойной клик по ячейке частоты: центр анализатора."""
+        if col != 0:
+            return
+        if self._trace_worker is not None:
+            self._send_cmd(f"set_cf:{METHOD2['freqs'][row]:.0f}")
