@@ -10,6 +10,7 @@ from gui.controls.controls import CollapsibleSection
 from gui.controls.methods.method_1 import SECTION_M1
 from gui.controls.methods.method_2 import SECTION_M2
 from gui.controls.methods.method_3 import SECTION_M3
+from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
 
 
@@ -175,9 +176,9 @@ class PanelsMixin:
         """
         self._method_group: list[CollapsibleSection] = []
         for num, (title, schema) in enumerate(
-                (('Метод измерений 1', SECTION_M1),
-                 ('Метод измерений 2', SECTION_M2),
-                 ('Метод измерений 3', SECTION_M3)), start=1):
+                ((self._method_title(1), SECTION_M1),
+                 (self._method_title(2), SECTION_M2),
+                 (self._method_title(3), SECTION_M3)), start=1):
             section = self._add_method_section(title)
             section.add_inputs(schema)
             setattr(self, f'sec_method_{num}', section)
@@ -198,3 +199,9 @@ class PanelsMixin:
         section._toggle(False)
         self.layout_right.addWidget(section)
         return section
+
+    @staticmethod
+    def _method_title(num: int) -> str:
+        """Название секции метода N: NAMES_METHODS['name_N'] или
+        «Метод измерений N», если ключа нет."""
+        return NAMES_METHODS.get(f'name_{num}', f'Метод измерений {num}')
