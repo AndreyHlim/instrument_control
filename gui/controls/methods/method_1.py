@@ -83,6 +83,12 @@ SECTION_M1 = [
                 'stretch': 1
             },
             {
+                'type': 'button',
+                'key': 'm1_ft_step',
+                'text': '→ Шаг',
+                'style': Style.H_20,
+            },
+            {
                 'type': 'label',
                 'key': 'm1_lbl_harmonic',
                 'text': 'N:'

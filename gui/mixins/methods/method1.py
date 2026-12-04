@@ -520,6 +520,7 @@ class Method1Mixin:
             ('m1_screens', 'Сохранять скриншот при измерении'),
             ('m1_accum', 'Количество накоплений трассы при измерении'),
             ('tb_ft', 'Тактовая частота: результат расчёта или ручной ввод'),
+            ('m1_ft_step', 'Установить шаг CF равным тактовой частоте'),
             ('m1_harmonic', 'Перестроить анализатор на гармонику N'),
             ('m1_ft_copy', 'Скопировать тактовую частоту в буфер обмена'),
             ('m1_gen_list', 'Генератор списка гармоник тактовой частоты'),
@@ -542,6 +543,9 @@ class Method1Mixin:
         self.tb_ft.freq_accepted.connect(self._m1_ft_accepted)
         self.m1_harmonic = w['m1_harmonic']
         self.m1_ft_copy = w['m1_ft_copy']
+        self.m1_ft_step = w['m1_ft_step']
+        self.m1_ft_step.setEnabled(False)
+        self.m1_ft_step.clicked.connect(self._m1_ft_step_clicked)
         self.m1_ft_copy.setEnabled(False)
         self.m1_harmonic.setEnabled(False)
         self.m1_harmonic.valueChanged.connect(self._m1_harmonic_changed)
@@ -562,6 +566,7 @@ class Method1Mixin:
         self.tb_ft.setText(self._format_freq(hz))
         self.m1_ft_copy.setEnabled(True)
         self.m1_harmonic.setEnabled(True)
+        self.m1_ft_step.setEnabled(True)
 
     def _m1_refresh_unit(self, *_args) -> None:
         """Заголовки колонок 2/3 — по кэшу _current_amp_unit.
@@ -911,6 +916,14 @@ class Method1Mixin:
         return (f,
                 Method1Mixin._m1_fmt_amp(usn) if usn is not None else '',
                 Method1Mixin._m1_fmt_amp(un) if un is not None else '')
+
+    def _m1_ft_step_clicked(self) -> None:
+        """→Шаг: тактовую из tb_ft — в поле шага CF и прибору."""
+        hz = self._freq_text_to_hz(self.tb_ft)
+        if not hz:
+            return   # страховка: кнопка активна лишь при валидной Ft
+        self.tb_cfstep.setText(self._format_freq(hz))
+        self._send_cmd(f'cfstep_set:{hz:.0f}')
 
     # --- Сохранение файла ---------------------------------------------------
 
@@ -1413,7 +1426,8 @@ class Method1Mixin:
         w = self.sec_method_1.widgets
         for key in ('m1_open', 'm1_save', 'm1_clear',
                     'm1_add_cf', 'm1_add_mrk', 'm1_add_df', 'm1_search',
-                    'm1_harmonic', 'm1_ft_copy', 'm1_gen_list', 'tb_ft',
+                    'm1_harmonic', 'm1_ft_copy', 'm1_gen_list',
+                    'tb_ft', 'm1_ft_step'
                     'm1_s', 'm1_n', 'm1_accum',
                     'm1_sel_only', 'm1_screens', 'm1_det_s', 'm1_det_n',
                     'm1_acc_s', 'm1_acc_n'):
@@ -1425,6 +1439,7 @@ class Method1Mixin:
             ft_ok = self._freq_text_to_hz(self.tb_ft) is not None
             self.m1_ft_copy.setEnabled(ft_ok)
             self.m1_harmonic.setEnabled(ft_ok)
+            self.m1_ft_step.setEnabled(ft_ok)
             # Зависимые кнопки: их активность определяется состоянием
             # (маркерами), а не снятием блокировки прогона
             self._m1_markers_state_changed()
