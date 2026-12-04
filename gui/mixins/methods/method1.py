@@ -17,8 +17,12 @@ from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, M1_CLOSE_FREQ_VBW_MULT,
                        TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON)
 from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_1 import SECTION_M1_BOTTOM
+from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import (M1_ROW_H, M1_SEARCH_DIALOG_MIN_H,
                         M1_SEARCH_DIALOG_MIN_W, Style)
+
+# Заголовок диалогов метода 1 — тот же текст, что у секции
+_M1_TITLE = NAMES_METHODS.get('name_1', 'Метод измерений 1')
 
 
 def _m1_search_candidates(
@@ -110,7 +114,7 @@ class _M1SearchDialog(QDialog):
     """Диалог «Посчитать тактовую».
 
     Показывает найденную тактовую Ft (крупнейший прошедший допуск
-    общий делитель), таблицу частоты/частное/f÷частное и позволяет
+    общий делитель), таблицу частоты/гармоники/f÷гармоники и позволяет
     подстраивать параметры (ε, доля непроходящих) кнопкой
     «Пересчитать» и ручным удалением строк таблицы (Delete).
     """
@@ -157,7 +161,7 @@ class _M1SearchDialog(QDialog):
         self.table = M1Table(0, 3, self)
         self.table.setStyleSheet(Style.TABLE_BOX)
         self.table.setHorizontalHeaderLabels(
-            ['Частота, МГц', 'Частное', 'f/частное, МГц'])
+            ['Частота, МГц', '№ гармоники', 'f/гармонику, МГц'])
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(
@@ -443,11 +447,11 @@ class Method1Mixin:
     _M1_SEQ_CFG = {
         'S': dict(col=1, trace=1,
                   det_key='m1_det_s', acc_key='m1_acc_s',
-                  title='Измерить сигналы',
+                  title='Измерить СИГНАЛЫ',
                   done='Измерения сигналов завершены'),
         'N': dict(col=2, trace=2,
                   det_key='m1_det_n', acc_key='m1_acc_n',
-                  title='Измерить шумы',
+                  title='Измерить ШУМЫ',
                   done='Измерения шумов завершены'),
     }
     # --- Поиск тактовой (m1_search) ---------------------------------------
@@ -662,7 +666,7 @@ class Method1Mixin:
         freq_mhz = freq_hz / 1e6
         if self._m1_find(freq_mhz) is not None:
             QMessageBox.information(
-                self, 'Метод измерений 1',
+                self, _M1_TITLE,
                 f'Частота {self._m1_fmt_mhz(freq_mhz)} МГц '
                 f'уже есть в таблице.')
             return False
@@ -670,7 +674,7 @@ class Method1Mixin:
         if near is not None:
             diff_mhz, neighbor = near
             ans = QMessageBox.question(
-                self, 'Метод измерений 1',
+                self, _M1_TITLE,
                 f'Есть очень близкая частота '
                 f'{self._m1_fmt_mhz(neighbor)} МГц\n'
                 f'(разница {self._format_freq(diff_mhz * 1e6)}).\n\n'
@@ -692,7 +696,7 @@ class Method1Mixin:
         """+Fц: центральная частота графика из метки CF."""
         hz = self._freq_text_to_hz(self.label_center)
         if hz is None:
-            QMessageBox.warning(self, 'Метод измерений 1',
+            QMessageBox.warning(self, _M1_TITLE,
                                 'Центральная частота не определена.')
             return
         self._m1_try_add(hz)
@@ -701,12 +705,12 @@ class Method1Mixin:
         """+Fмрк: частота активного маркера + амплитуда его трассы."""
         num = self._marker_active
         if num is None:
-            QMessageBox.warning(self, 'Метод измерений 1',
+            QMessageBox.warning(self, _M1_TITLE,
                                 'Нет активного маркера — включите М1 или М2.')
             return
         entry = self._marker_entries[num]
         if entry['freq'] is None:
-            QMessageBox.warning(self, 'Метод измерений 1',
+            QMessageBox.warning(self, _M1_TITLE,
                                 'У активного маркера не задана частота.')
             return
         freqs, levels = self._trace_data_for_peak(entry['trace_idx'])
@@ -836,7 +840,7 @@ class Method1Mixin:
             self._results_expand()
         if skipped:
             QMessageBox.information(
-                self, 'Метод измерений 1',
+                self, _M1_TITLE,
                 f'Загружено строк: {added}. Пропущено дубликатов: {skipped}.')
 
     def _m1_read_file(self) -> list[tuple[float, str, str]]:
@@ -958,7 +962,7 @@ class Method1Mixin:
         иначе — по всей таблице.
         """
         if not self._m1_freqs:
-            QMessageBox.information(self, 'Метод измерений 1',
+            QMessageBox.information(self, _M1_TITLE,
                                     'Таблица пуста — считать нечего.')
             return
         sel_rows = sorted({i.row()
@@ -993,11 +997,11 @@ class Method1Mixin:
         if getattr(self, '_m1_seq', None) is not None:
             return
         if self._m1_table.rowCount() == 0:
-            QMessageBox.information(self, 'Метод измерений 1',
+            QMessageBox.information(self, _M1_TITLE,
                                     'Таблица пуста — измерять нечего.')
             return
         if self._trace_worker is None:
-            QMessageBox.warning(self, 'Метод измерений 1',
+            QMessageBox.warning(self, _M1_TITLE,
                                 'Анализатор не подключён.')
             return
         sel_only = self.sec_method_1.widgets['m1_sel_only'].isChecked()
@@ -1005,7 +1009,7 @@ class Method1Mixin:
             rows = sorted({i.row() for i in self._m1_table.selectedIndexes()})
             if not rows:
                 QMessageBox.information(
-                    self, 'Метод измерений 1',
+                    self, _M1_TITLE,
                     'Галочка «Select» стоит, но строки не выделены.')
                 return
         else:
@@ -1014,7 +1018,7 @@ class Method1Mixin:
             .currentText().strip()
         if acc_text not in ADD_TRACE_MODE:
             QMessageBox.warning(
-                self, 'Метод измерений 1',
+                self, _M1_TITLE,
                 f'Неизвестный метод накопления: {acc_text or "—"}')
             return
 
@@ -1024,14 +1028,14 @@ class Method1Mixin:
             if not in_calib:
                 rng = self._current_tran_range
                 QMessageBox.warning(
-                    self, 'Метод измерений 1',
+                    self, _M1_TITLE,
                     'Ни одна из выбранных частот не лежит в диапазоне '
                     f'применённой калибровки '
                     f'({self._format_freq(rng[0])} … '
                     f'{self._format_freq(rng[1])}).')
                 return
             box = QMessageBox(self)
-            box.setWindowTitle('Метод измерений 1')
+            box.setWindowTitle(_M1_TITLE)
             box.setText(
                 f'Не все выбранные частоты лежат в диапазоне применённой '
                 f'калибровки ({self._format_freq(self._current_tran_range[0])}'
@@ -1155,10 +1159,8 @@ class Method1Mixin:
         # Строка про частоты — по чекбоксу Select
         freqs_str = ('только выделенные'
                      if w['m1_sel_only'].isChecked() else 'вся таблица')
-        # Рабочая папка — только когда измерение сохраняет скриншоты;
-        # показываем хвост пути: имя последней папки либо последние
-        # три в виде '...\папка 1\папка 2\папка 3'
-        folder_line = ''
+        # Строки про скриншоты и рабочую папку: папка показывается
+        # только когда скриншоты сохраняются — иначе путь ни к чему
         if w['m1_screens'].isChecked():
             parts = Path(self.work_dir()).parts
             tail = parts[-3:]
@@ -1166,21 +1168,26 @@ class Method1Mixin:
             folder_line = (
                 f'Рабочая папка:\t{prefix}'
                 f'{os.sep.join(tail) if tail else self.work_dir()}\n')
+            screens_line = 'Скриншоты:\tСохранять\n'
+        else:
+            folder_line = ''
+            screens_line = 'Скриншоты:\tНе сохранять\n'
         text = (f'Режим {cfg["title"]}.\n\n'
                 f'Накоплений:\t{n}, {acc_text or "—"}\n'
                 f'Детектор:\t{w[cfg["det_key"]].currentText() or "—"}\n'
-                f'RBW/VBW =\t{self._rbw_str or "—"}/{self._vbw_str or "—"}\n'
-                f'Span =\t\t{span_str}\n'
+                f'RBW/VBW\t{self._rbw_str or "—"}/{self._vbw_str or "—"}\n'
+                f'Span\t\t{span_str}\n'
                 f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
                 f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
                 'Калибровка:\t'
                 f'{self.transducer.currentText().strip() or "—"}\n'
+                f'{screens_line}'
                 f'{folder_line}'
                 f'Частоты:\t{freqs_str}'
                 '\n\n'
                 'Приступить?')
         return QMessageBox.question(
-            self, 'Метод измерений 1', text) is QMessageBox.StandardButton.Yes
+            self, _M1_TITLE, text) is QMessageBox.StandardButton.Yes
 
     def _m1_on_sweeps_done(self) -> None:
         seq = self._m1_seq
@@ -1294,7 +1301,7 @@ class Method1Mixin:
 
     def _m1_watchdog_fired(self) -> None:
         if self._m1_seq is not None:
-            QMessageBox.warning(self, 'Метод измерений 1',
+            QMessageBox.warning(self, _M1_TITLE,
                                 'Измерение не завершилось (таймаут).')
             self._m1_finish()
 
@@ -1398,7 +1405,7 @@ class Method1Mixin:
 
         if done:
             QMessageBox.information(
-                self, 'Метод измерений 1',
+                self, _M1_TITLE,
                 f'{self._M1_SEQ_CFG[seq["kind"]]["done"]}: '
                 f'обработано частот — {len(seq["rows"])}.')
 

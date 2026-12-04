@@ -12,7 +12,7 @@ from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, TRACE_ACC, TRACE_HOLD,
                        TRACE_OFF, TRACE_ON)
 from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_2 import SECTION_M2_BOTTOM
-from gui.mixins.methods.settings import METHOD2
+from gui.mixins.methods.settings import METHOD2, NAMES_METHODS
 from gui.styles import M1_ROW_H, M2_HDR_H, M2_IND_COLORS, Style
 
 # ------------------------------------------------------------------
@@ -20,6 +20,7 @@ from gui.styles import M1_ROW_H, M2_HDR_H, M2_IND_COLORS, Style
 # ------------------------------------------------------------------
 _M2_MODE_KEYS = ('mode1', 'mode2', 'mode3')
 _M2_POS_KEYS = ('m2_pos0', 'm2_pos1', 'm2_pos2')
+_M2_TITLE = NAMES_METHODS.get('name_2', 'Метод измерений 2')
 
 
 def _m2_pos_texts(mode: str) -> list[str]:
@@ -60,10 +61,10 @@ class Method2Mixin:
 
     _M2_SEQ_CFG = {
         'S': dict(col=1, trace=1, rbw_key='m2_rbw_s',
-                  title='ИЗМЕРЕНИЕ СИГНАЛОВ',
+                  title='Измерение СИГНАЛОВ',
                   done='Измерения сигналов завершены', gen=True),
         'N': dict(col=2, trace=2, rbw_key='m2_rbw_n',
-                  title='ИЗМЕРЕНИЕ ШУМОВ',
+                  title='Измерение ШУМОВ',
                   done='Измерения шумов завершены', gen=False),
     }
     _M2_GEN_SETTLE_MS = 100   # пауза после включения генератора до пакета
@@ -580,26 +581,26 @@ class Method2Mixin:
         if getattr(self, '_m2_seq', None) is not None:
             return
         if self._trace_worker is None:
-            QMessageBox.warning(self, 'Метод измерений 2',
+            QMessageBox.warning(self, _M2_TITLE,
                                 'Анализатор не подключён.')
             return
         w = self.sec_method_2.widgets
         acc_text = w['m2_acc'].currentText().strip()
         if acc_text not in ADD_TRACE_MODE:
-            QMessageBox.warning(self, 'Метод измерений 2',
+            QMessageBox.warning(self, _M2_TITLE,
                                 f'Неизвестный метод накопления: '
                                 f'{acc_text or "—"}')
             return
         try:
             rbw_hz = int(w[cfg['rbw_key']].currentText().strip())
         except ValueError:
-            QMessageBox.warning(self, 'Метод измерений 2',
+            QMessageBox.warning(self, _M2_TITLE,
                                 'RBW не определён.')
             return
         if cfg['gen']:
             err = self._m2_gen_ready()
             if err:
-                QMessageBox.warning(self, 'Метод измерений 2', err)
+                QMessageBox.warning(self, _M2_TITLE, err)
                 return
             # Частоты фиксированы: проверяем их все заранее, а не по
             # ходу прогона — tb_freq_sin ограничен 100…20000 Гц, и
@@ -608,7 +609,7 @@ class Method2Mixin:
             bad = [f for f in METHOD2['freqs'] if not lo <= f <= hi]
             if bad:
                 QMessageBox.warning(
-                    self, 'Метод измерений 2',
+                    self, _M2_TITLE,
                     f'Частоты вне диапазона генератора '
                     f'({lo:.0f}…{hi:.0f} Гц): '
                     + ', '.join(f'{f:.0f}' for f in bad[:5])
@@ -636,7 +637,7 @@ class Method2Mixin:
             rows = sorted({i.row() for i in self._m2_table.selectedIndexes()})
             if not rows:
                 QMessageBox.information(
-                    self, 'Метод измерений 2',
+                    self, _M2_TITLE,
                     'Галочка «Select» стоит, но строки не выделены.')
                 return
         else:
@@ -749,14 +750,19 @@ class Method2Mixin:
         pos_text = _m2_pos_texts(self._m2_mode)[self._m2_pos]
         freqs_str = ('только выделенные'
                      if w['m2_sel_only'].isChecked() else 'вся таблица')
-        folder_line = ''
+        # Строки про скриншоты и рабочую папку: папка показывается
+        # только когда скриншоты сохраняются — иначе путь ни к чему
         if w['m2_screens'].isChecked():
             parts = Path(self.work_dir()).parts
             tail = parts[-3:]
             prefix = '...' + os.sep if len(parts) > len(tail) else ''
             folder_line = (
                 f'Рабочая папка:\t{prefix}'
-                f'{os.sep.join(tail) if tail else self.work_dir()}')
+                f'{os.sep.join(tail) if tail else self.work_dir()}\n')
+            screens_line = 'Скриншоты:\tСохранять\n'
+        else:
+            folder_line = ''
+            screens_line = 'Скриншоты:\tНе сохранять\n'
         src = (self.radio_src_jack.text()
                if self._singen_src == 'jack' else self.radio_src_ext.text())
         gen_line = (
@@ -767,17 +773,18 @@ class Method2Mixin:
                 f'Накоплений:\t{n} трассы {acc_text}\n'
                 f'Детектор:\t{w["m2_det"].currentText() or "—"}\n'
                 f'RBW:\t\t{rbw_hz} Гц\n'
-                f'Span =\t\t{span_str}\n'
+                f'Span\t\t{span_str}\n'
                 f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
                 f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
                 'Калибровка:\t'
                 f'{self.transducer.currentText().strip() or "—"}\n'
-                f'{folder_line}\n'
+                f'{screens_line}'
+                f'{folder_line}'
                 f'Частоты:\t{freqs_str}\n'
                 f'{gen_line}\n'
                 'Приступить?')
         return QMessageBox.question(
-            self, 'Метод измерений 2', text) is QMessageBox.StandardButton.Yes
+            self, _M2_TITLE, text) is QMessageBox.StandardButton.Yes
 
     @staticmethod
     def _m2_row_freq_hz(row: int) -> float:
@@ -905,7 +912,7 @@ class Method2Mixin:
             if cfg['gen']:
                 seq['phase'] = 'gen'
                 if not self._m2_gen_apply(seq['freq_hz'], True):
-                    QMessageBox.warning(self, 'Метод измерений 2',
+                    QMessageBox.warning(self, _M2_TITLE,
                                         'Генератор НЧ не принял частоту.')
                     self._m2_finish()
                     return
@@ -952,7 +959,7 @@ class Method2Mixin:
 
     def _m2_watchdog_fired(self) -> None:
         if self._m2_seq is not None:
-            QMessageBox.warning(self, 'Метод измерений 2',
+            QMessageBox.warning(self, _M2_TITLE,
                                 'Измерение не завершилось (таймаут).')
             self._m2_finish()
 
@@ -1054,7 +1061,7 @@ class Method2Mixin:
 
         if done:
             QMessageBox.information(
-                self, 'Метод измерений 2',
+                self, _M2_TITLE,
                 f'{self._M2_SEQ_CFG[seq["kind"]]["done"]}: '
                 f'обработано частот — {len(seq["rows"])}.')
 
@@ -1293,7 +1300,7 @@ class Method2Mixin:
         lo, hi = self.tb_freq_sin.minimum(), self.tb_freq_sin.maximum()
         if not lo <= hz <= hi:
             QMessageBox.warning(
-                self, 'Метод измерений 2',
+                self, _M2_TITLE,
                 f'Частота {hz:.0f} Гц вне диапазона генератора НЧ '
                 f'({lo:.0f}…{hi:.0f} Гц) — значение не установлено.')
             return
