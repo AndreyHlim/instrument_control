@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame,
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, TRACE_ACC, TRACE_HOLD,
                        TRACE_OFF, TRACE_ON)
+from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_2 import SECTION_M2_BOTTOM
 from gui.mixins.methods.settings import METHOD2
 from gui.styles import M1_ROW_H, M2_HDR_H, M2_IND_COLORS, Style
@@ -93,6 +94,8 @@ class Method2Mixin:
         self._setup_m2_table()
         self.sec_method_2.add_row_layout('', self._m2_table)
         self.sec_method_2.add_inputs(SECTION_M2_BOTTOM)
+        self._m2_acc_prog = AccProgress(
+            self.sec_method_2.widgets['m2_acc_count'])
         self._wire_m2_controls()
         self._m2_update_pos_texts()
         self._m2_refresh_table()
@@ -143,6 +146,7 @@ class Method2Mixin:
             ('m2_open', 'Загрузить результаты из файла'),
             ('m2_save', 'Сохранить результаты всех режимов (два файла)'),
             ('m2_clear', 'Очистить результаты текущих режима и положения'),
+            ('m2_clear_all', 'Очистить результаты всех режимов и положений'),
             ('m2_s', 'Измерить сигналы'),
             ('m2_n', 'Измерить шумы'),
             ('m2_stop', 'Остановить измерения'),
@@ -158,6 +162,7 @@ class Method2Mixin:
         w['m2_open'].clicked.connect(self._m2_open_clicked)
         w['m2_save'].clicked.connect(self._m2_save_clicked)
         w['m2_clear'].clicked.connect(self._m2_clear_clicked)
+        w['m2_clear_all'].clicked.connect(self._m2_clear_all_clicked)
         w['m2_s'].clicked.connect(self._m2_s_clicked)
         w['m2_n'].clicked.connect(self._m2_n_clicked)
         w['m2_stop'].clicked.connect(self._m2_stop_clicked)
@@ -260,6 +265,19 @@ class Method2Mixin:
         self._m2_hl_row = row
         self._m2_res_update_selection()
 
+    def _m2_delta_text(self, row: int) -> str:
+        """«∆ = X dB» по строке: разница Usn − Un, два знака.
+
+        Пустая строка — когда в колонке S или N нет данных по правилу
+        _m2_is_filled (пусто или наш «нулевой» 0.00): разница неполных
+        измерений — не число, а видимость числа.
+        """
+        v1, v2 = self._m2_data[(self._m2_mode, self._m2_pos)][row]
+        if not (_m2_is_filled(v1) and _m2_is_filled(v2)):
+            return ''
+        d = float(v1.replace(',', '.')) - float(v2.replace(',', '.'))
+        return f'∆ = {d:.2f} dB'
+
     # ------------------------------------------------------------------
     # Очистка
     # ------------------------------------------------------------------
@@ -274,6 +292,19 @@ class Method2Mixin:
             return
         for row in self._m2_data[(self._m2_mode, self._m2_pos)]:
             row[0] = row[1] = ''
+        self._m2_refresh_table()
+
+    def _m2_clear_all_clicked(self) -> None:
+        """Очистить результаты всех девяти таблиц (режимы × положения)."""
+        if QMessageBox.question(
+                self, 'Очистка результатов',
+                'Очистить результаты ВСЕХ режимов и положений?\n'
+                'Восстановить их можно только загрузкой файла.') \
+                is not QMessageBox.StandardButton.Yes:
+            return
+        for rows in self._m2_data.values():
+            for row in rows:
+                row[0] = row[1] = ''
         self._m2_refresh_table()
 
     # ------------------------------------------------------------------
@@ -726,7 +757,8 @@ class Method2Mixin:
             folder_line = (
                 f'Рабочая папка:\t{prefix}'
                 f'{os.sep.join(tail) if tail else self.work_dir()}')
-        src = 'jack ПК' if self._singen_src == 'jack' else 'IP генератор'
+        src = (self.radio_src_jack.text()
+               if self._singen_src == 'jack' else self.radio_src_ext.text())
         gen_line = (
             f'Генератор НЧ:\t{src} ({self.tb_lvl_sound.value():.2f} В)\n'
             if cfg['gen'] else 'Генератор НЧ:\tвыключен\n')
@@ -821,6 +853,7 @@ class Method2Mixin:
             return
         seq['phase'] = 'sweep'
         n = int(self.sec_method_2.widgets['m2_acc_count'].value())
+        self._m2_acc_prog.start(n)
         self._trace_worker.send_command(f'sweep_batch:{n}')
 
     def _m2_on_sweeps_done(self) -> None:
@@ -849,6 +882,10 @@ class Method2Mixin:
             return   # quick_state или пустой кадр — для фаз не годится
         if self._m2_seq_stop:
             self._m2_finish()
+            return
+
+        if seq['phase'] == 'sweep':
+            self._m2_acc_prog.step()
             return
 
         if seq['phase'] == 'tune':
@@ -891,7 +928,6 @@ class Method2Mixin:
                 '' if amp is None else self._m1_fmt_amp(amp))
             self._m2_refresh_table()
             self._m2_save_screenshot()
-            self._results_refresh()
             seq['idx'] += 1
             seq['phase'] = 'idle'
             QTimer.singleShot(0, self._m2_next_frequency)
@@ -951,6 +987,7 @@ class Method2Mixin:
                 except TypeError:
                     pass
         self._m2_seq_lock_ui(False)
+        self._m2_acc_prog.finish()
         self._m2_set_row_highlight(None)
         # Маркер 1 — вернуть то, что было до прогона (как в методе 1)
         saved = seq['mrk1_saved']
@@ -1024,8 +1061,8 @@ class Method2Mixin:
     def _m2_seq_lock_ui(self, locked: bool) -> None:
         """Замок интерфейса на время прогона: секция, генератор, прибор."""
         w = self.sec_method_2.widgets
-        for key in ('m2_open', 'm2_save', 'm2_clear', 'm2_s', 'm2_n',
-                    'm2_acc_count', 'm2_det', 'm2_acc',
+        for key in ('m2_open', 'm2_save', 'm2_clear', 'm2_clear_all',
+                    'm2_s', 'm2_n', 'm2_acc_count', 'm2_det', 'm2_acc',
                     'm2_rbw_s', 'm2_rbw_n',
                     'm2_mode1', 'm2_mode2', 'm2_mode3',
                     'm2_pos0', 'm2_pos1', 'm2_pos2',

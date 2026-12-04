@@ -4,12 +4,12 @@ from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QSizePolicy,
                              QSpacerItem, QToolButton, QVBoxLayout, QWidget)
 
 from gui.controls import fsva3013_ctrl as FSVA
-from gui.controls.singen import SECTION_SINGEN
 from gui.controls.connect import SECTION_INSTR
 from gui.controls.controls import CollapsibleSection
 from gui.controls.methods.method_1 import SECTION_M1
 from gui.controls.methods.method_2 import SECTION_M2
 from gui.controls.methods.method_3 import SECTION_M3
+from gui.controls.singen import SECTION_SINGEN
 from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
 

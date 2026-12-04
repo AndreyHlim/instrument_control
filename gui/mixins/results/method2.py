@@ -20,7 +20,7 @@ class Method2ResultsMixin:
     - колонки читаются из _m2_data активного режима и положения;
     - надпись показывает частоту в герцах (_format_freq) и уровни
       с подписями заголовков текущего режима (header_table_N);
-    - двойной клик загружает снимок m2_<частота>.json.
+    - двойной клик загружает снимок {режим}_{положение}_{частота}.json.
 
     Подразумевается, что окно смешивает ResultsMixin и Method2Mixin.
     Вызывается через диспетчер ResultsMixin (RES_RENDERERS).
@@ -93,7 +93,7 @@ class Method2ResultsMixin:
     def _m2_res_load_snapshot(self, ev) -> None:
         """Двойной клик: загрузить снимок строки на основной график.
 
-        Имя файла — по соглашению метода 2: 'm2_<частота>.json',
+        Имя файла — по соглашению метода 2: {режим}_{положение}_{частота}.json,
         частота — из METHOD2['freqs'] (Гц) в форме имени снимка.
         """
         vb = self.results_plot.getPlotItem().getViewBox()
@@ -222,6 +222,9 @@ class Method2ResultsMixin:
         text = (f'F = {self._format_freq(float(METHOD2["freqs"][row]))}    '
                 f'{headers[1]} = {cell(v1)} {unit or "—"}    '
                 f'{headers[2]} = {cell(v2)} {unit or "—"}')
+        delta = self._m2_delta_text(row)
+        if delta:
+            text += f'    {delta}'
 
         vb = self.results_plot.getPlotItem().getViewBox()
         x0, x1 = vb.viewRange()[0]

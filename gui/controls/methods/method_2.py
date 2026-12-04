@@ -37,6 +37,12 @@ SECTION_M2 = [
                 'icon': 'gui/icons/clear.png',
                 'style': Style.BUT_SQUARE,
             },
+            {
+                'type': 'button',
+                'key': 'm2_clear_all',
+                'icon': 'gui/icons/clear_all.png',
+                'style': Style.BUT_SQUARE,
+            },
             {'type': 'spacer'},
         ],
     },
@@ -98,112 +104,117 @@ SECTION_M2 = [
 
 SECTION_M2_BOTTOM = [
     {
-        'widgets': [
-            {
-                'type': 'label',
-                'text': 'RBW, Гц: S:',
-            },
-            {
-                'type': 'combo',
-                'key': 'm2_rbw_s',
-                'items': [str(v) for v in METHOD2['rbw']],
-                'style': Style.COMBO_BOX,
-                'stretch': 1,
-            },
-            {
-                'type': 'label',
-                'text': 'N:',
-            },
-            {
-                'type': 'combo',
-                'key': 'm2_rbw_n',
-                'items': [str(v) for v in METHOD2['rbw']],
-                'style': Style.COMBO_BOX,
-                'stretch': 1,
-            },
-            {
-                'type': 'label',
-                'key': 'm2_lbl_acc',
-                'text': 'Накоплений:',
-            },
-            {
-                'type': 'double',
-                'key': 'm2_acc_count',
-                'min': 1,
-                'max': 20,
-                'value': 3,
-                'decimals': 0,
-                'step': 1,
-                'style': Style.SPIN_BOX,
-            },
-        ],
-    },
-    {
-        'widgets': [
-            {
-                'type': 'label',
-                'key': 'm2_lbl_det',
-                'text': 'Детектор:',
-            },
-            {
-                'type': 'combo',
-                'key': 'm2_det',
-                'style': Style.COMBO_BOX,
-                'items': list(DETECTORS_FSVA),
-                'value': list(DETECTORS_FSVA)[1],
-                'stretch': 1,
-            },
-            {
-                'type': 'label',
-                'key': 'm2_lbl_acc',
-                'text': 'Накопление:',
-            },
-            {
-                'type': 'combo',
-                'key': 'm2_acc',
-                'items': list(TRACE_ACC)[:4],
-                'value': 'Average',
-                'style': Style.COMBO_BOX,
-                'stretch': 1,
-            },
-        ]
-    },
-    {
+        'type': 'grid',
         'label': None,
-        'type': 'hbox',
-        'items': [
-            {
-                'type': 'button',
-                'key': 'm2_s',
-                'text': 'S',
-                'style': Style.H_20,
-                'stretch': 1
-            },
-            {
-                'type': 'button',
-                'key': 'm2_n',
-                'text': 'N',
-                'style': Style.H_20,
-                'stretch': 1
-            },
-            {
-                'type': 'button',
-                'key': 'm2_stop',
-                'text': 'Стоп',
-                'style': Style.H_20,
-                'stretch': 1
-            },
-            {
-                'type': 'checkbox',
-                'key': 'm2_sel_only',
-                'text': 'Select',
-            },
-            {
-                'type': 'checkbox',
-                'key': 'm2_screens',
-                'text': 'Screen',
-                'value': True,
-            },
+        'rows': [
+            [
+                {
+                    'type': 'label',
+                    'key': 'm2_lbl_det',
+                    'text': 'Детектор:',
+                    'span': 3,
+                },
+                {
+                    'type': 'combo',
+                    'key': 'm2_det',
+                    'style': Style.COMBO_BOX,
+                    'items': list(DETECTORS_FSVA),
+                    'value': list(DETECTORS_FSVA)[1],
+                    'span': 4,
+                },
+                {
+                    'type': 'label',
+                    'key': 'm2_lbl_acc',
+                    'text': 'Накопление:',
+                    'align': 'right',
+                    'span': 3,
+                },
+                {
+                    'type': 'combo',
+                    'key': 'm2_acc',
+                    'items': list(TRACE_ACC)[:4],
+                    'value': 'Average',
+                    'style': Style.COMBO_BOX,
+                    'span': 3,
+                },
+            ],
+            [
+                {
+                    'type': 'label',
+                    'key': 'm2_lbl_rbw_s',
+                    'text': 'RBW [Гц] S, N:',
+                    'span': 3,
+                },
+                {
+                    'type': 'combo',
+                    'key': 'm2_rbw_s',
+                    'items': [str(v) for v in METHOD2['rbw']],
+                    'style': Style.COMBO_BOX,
+                    'span': 2,
+                },
+                {
+                    'type': 'combo',
+                    'key': 'm2_rbw_n',
+                    'items': [str(v) for v in METHOD2['rbw']],
+                    'style': Style.COMBO_BOX,
+                    'span': 2,
+                },
+                {
+                    'type': 'label',
+                    'key': 'm2_lbl_acc_count',
+                    'text': 'Трасс:',
+                    'align': 'right',
+                    'span': 3,
+                },
+                {
+                    'type': 'double',
+                    'key': 'm2_acc_count',
+                    'min': 1,
+                    'max': 20,
+                    'value': 10,
+                    'decimals': 0,
+                    'step': 1,
+                    'style': Style.SPIN_BOX,
+                    'span': 3,
+
+                },
+            ],
+            [
+                {
+                    'type': 'button',
+                    'key': 'm2_s',
+                    'text': 'S',
+                    'style': Style.H_20,
+                    'span': 3,
+                },
+                {
+                    'type': 'button',
+                    'key': 'm2_n',
+                    'text': 'N',
+                    'style': Style.H_20,
+                    'span': 2,
+                },
+                {
+                    'type': 'button',
+                    'key': 'm2_stop',
+                    'text': 'Стоп',
+                    'style': Style.H_20,
+                    'span': 2,
+                },
+                {
+                    'type': 'checkbox',
+                    'key': 'm2_sel_only',
+                    'text': 'Select',
+                    'span': 3,
+                },
+                {
+                    'type': 'checkbox',
+                    'key': 'm2_screens',
+                    'text': 'Screen',
+                    'value': True,
+                    'span': 3,
+                },
+            ],
         ],
     },
 ]

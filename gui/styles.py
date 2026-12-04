@@ -24,7 +24,7 @@ _COLORS_LIGHT = {
     'ctrl_enable_text': '#000000',
     'border_ctrl': '#ababab',
     'ctrl_hover_bg': '#bbbbbb',
-    'ctrl_pressed_bg': '#d0d0d0',
+    'ctrl_pressed_bg':  "#8ECE7F",  # '#d0d0d0',
     'select_bg': '#3399ff',
     'border': '#777777',
     'header_color': '#2c3e50',
@@ -55,7 +55,7 @@ _COLORS_DARK = {
     'ctrl_enable_text': '#e0e0e0',  # не чистый белый — меньше резкости
     'border_ctrl': '#4a4a4a',       # рамки контролов: видимы, не кричат
     'ctrl_hover_bg': '#3a3a3a',
-    'ctrl_pressed_bg': '#454545',
+    'ctrl_pressed_bg': '#6D9E61',
     'select_bg': '#2f5d9e',         # приглушённый синий: на тёмном яркий
                                     # #3399ff слепит и «дешевит»
     'border': '#555555',            # рамки секций — светлее контролов

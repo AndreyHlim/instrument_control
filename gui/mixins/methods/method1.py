@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA, M1_CLOSE_FREQ_VBW_MULT,
                        TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON)
+from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_1 import SECTION_M1_BOTTOM
 from gui.styles import (M1_ROW_H, M1_SEARCH_DIALOG_MIN_H,
                         M1_SEARCH_DIALOG_MIN_W, Style)
@@ -470,6 +471,7 @@ class Method1Mixin:
         self.sec_method_1.add_row_layout('', self._m1_table)
         self.sec_method_1.add_inputs(SECTION_M1_BOTTOM)
         self._wire_m1_controls()
+        self._m1_acc_prog = AccProgress(self.sec_method_1.widgets['m1_accum'])
 
         # Размерность — заполнителем: amp_unit появится позже
         # (initialization_form_elements_fsva); заголовки обновятся
@@ -1238,7 +1240,12 @@ class Method1Mixin:
             self._m1_show_other_trace()
             seq['phase'] = 'sweep'
             n = int(self.sec_method_1.widgets['m1_accum'].value())
+            self._m1_acc_prog.start(n)
             self._trace_worker.send_command(f'sweep_batch:{n}')
+            return
+
+        if seq['phase'] == 'sweep':
+            self._m1_acc_prog.step()
             return
 
         if seq['phase'] == 'read':
@@ -1318,6 +1325,7 @@ class Method1Mixin:
                 except TypeError:
                     pass
         self._m1_seq_lock_ui(False)
+        self._m1_acc_prog.finish()
         self._m1_set_row_highlight(None)
         self._set_analyzer_controls_enabled(True)
         self.plotWidget.setMouseEnabled(x=True)
