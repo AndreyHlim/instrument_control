@@ -4,7 +4,7 @@ from gui.styles import Style
 SECTION_INSTR = [
     # Анализатор FSVA3013
     {
-        'label': 'IP анализатора',
+        'label': 'Анализатор',
         'widgets': [
             {
                 "type": "text_box",
@@ -31,7 +31,7 @@ SECTION_INSTR = [
     },
     # НЧ Генератор Agilent 33220a
     {
-        'label': 'IP НЧ генератора',
+        'label': 'IP ген. НЧ',
         'widgets': [
             {
                 "type": "text_box",
@@ -53,6 +53,35 @@ SECTION_INSTR = [
                 "icon": "gui/icons/browser.png",
                 "stretch": 1,
                 "style": Style.BUT_SQUARE,
+            },
+        ]
+    },
+    # Генератор ВЧ: COM-порт и скорость обмена
+    {
+        'label': 'Порт ген. ВЧ',
+        'widgets': [
+            {
+                "type": "combo",
+                "key": "combo_port_rfgen",
+                "items": [],
+                "stretch": 2,
+                "style": Style.COMBO_BOX,
+            },
+            {
+                "type": "combo",
+                "key": "combo_baud_rfgen",
+                "items": ['9600', '19200', '38400', '57600', '115200',
+                          '230400', '460800', '921600'],
+                "value": '115200',
+                "stretch": 1,
+                "style": Style.COMBO_BOX,
+            },
+            {
+                'type': 'button',
+                "key": "but_rfgen_conn",
+                "text": 'Подключиться',
+                "stretch": 1,
+                "style": Style.H_20,
             },
         ]
     },

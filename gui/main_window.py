@@ -20,6 +20,7 @@ from gui.mixins.plot_mixin import PlotMixin
 from gui.mixins.results.method1 import Method1ResultsMixin
 from gui.mixins.results.method2 import Method2ResultsMixin
 from gui.mixins.results_mixin import ResultsMixin
+from gui.mixins.rfgen_mixin import RfGenMixin
 from gui.mixins.signals_mixin import SignalsMixin
 from gui.mixins.singen_mixin import SingenMixin
 from gui.mixins.state_mixin import StateMixin
@@ -121,7 +122,8 @@ class MainWindow(
     QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
     ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
-    Method1ResultsMixin, Method2ResultsMixin, Method2Mixin, Method1Mixin,
+    RfGenMixin, Method1ResultsMixin, Method2ResultsMixin,
+    Method2Mixin, Method1Mixin,
 ):
     def __init__(self):
         super().__init__()
@@ -135,6 +137,7 @@ class MainWindow(
         self.initialization_form_elements_connect()
         self.initialization_form_elements_fsva()
         self.initialization_form_elements_singen()
+        self.initialization_form_elements_rfgen()
         self.signal_connection()
 
     def closeEvent(self, event):
@@ -143,5 +146,13 @@ class MainWindow(
             self._singen_stop_src()
         if self._analyzer is not None:
             self._analyzer.close()
+        if self._rfgen is not None:
+            if self._rfgen_out_on:
+                try:
+                    self._rfgen.output(False)
+                except Exception:
+                    pass
+            self._rfgen.close()
+            self._rfgen = None
         self._set_analyzer_controls_enabled(False)
         event.accept()

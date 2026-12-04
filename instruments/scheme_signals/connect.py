@@ -14,4 +14,6 @@ def callbacks_map_conn(form: QMainWindow):
         "but_singen_conn": form.on_singen_connect,
         "but_singen_web": lambda: form.open_analyzer_web(
             form.tb_ip_singen.text().strip()),
+        # Генератор ВЧ: кнопка подключения в секции «Подключение»
+        "but_rfgen_conn": form.on_rfgen_connect,
     }

@@ -9,6 +9,7 @@ from gui.controls.controls import CollapsibleSection
 from gui.controls.methods.method_1 import SECTION_M1
 from gui.controls.methods.method_2 import SECTION_M2
 from gui.controls.methods.method_3 import SECTION_M3
+from gui.controls.rfgen import SECTION_RFGEN
 from gui.controls.singen import SECTION_SINGEN
 from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
@@ -37,6 +38,10 @@ class PanelsMixin:
         self.sec_instr = CollapsibleSection("Подключение к приборам")
         self.sec_instr.add_inputs(SECTION_INSTR)
         self.sec_instr._toggle(True)
+
+        self.sec_rfgen = CollapsibleSection("Управление генератором ВЧ")
+        self.sec_rfgen.add_inputs(SECTION_RFGEN)
+        self.sec_rfgen._toggle(False)
 
         self.sec_singen = CollapsibleSection("Управление генератором НЧ")
         self.sec_singen.add_inputs(SECTION_SINGEN)
@@ -67,6 +72,7 @@ class PanelsMixin:
         self.sec_mrk._toggle(False)
 
         layout.addWidget(self.sec_instr)
+        layout.addWidget(self.sec_rfgen)
         layout.addWidget(self.sec_singen)
         layout.addWidget(self.sec_ampl)
         layout.addWidget(self.sec_freq)

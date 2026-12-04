@@ -189,7 +189,7 @@ class CollapsibleSection(QWidget):
             if "style" in item:
                 widget.setStyleSheet(item["style"])
 
-        if widget and key:
+        if widget is not None and key:
             widget.setObjectName(key)
             self.widgets[key] = widget
 
@@ -268,7 +268,7 @@ class CollapsibleSection(QWidget):
 
                 for sub_item in item["widgets"]:
                     sub_widget = self._create_single_widget(sub_item)
-                    if sub_widget:
+                    if sub_widget is not None:
                         sub_widget.setSizePolicy(
                             QSizePolicy.Policy.Expanding,
                             QSizePolicy.Policy.Preferred
