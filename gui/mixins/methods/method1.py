@@ -667,7 +667,12 @@ class Method1Mixin:
         return None if best is None else best
 
     def _m1_try_add(self, freq_hz: float, usn: str = '', un: str = '') -> bool:
-        """Добавить частоту (Гц) с проверками дубликата и близости."""
+        """Добавить частоту (Гц) с проверками дубликата и близости.
+
+        При близкой частоте выбор из трёх действий: добавить новую
+        строку рядом, заменить близкую новой (её уровень теряется)
+        или отказаться.
+        """
         freq_mhz = freq_hz / 1e6
         if self._m1_find(freq_mhz) is not None:
             QMessageBox.information(
@@ -678,13 +683,27 @@ class Method1Mixin:
         near = self._m1_near_freq(freq_mhz)
         if near is not None:
             diff_mhz, neighbor = near
-            ans = QMessageBox.question(
-                self, _M1_TITLE,
+            box = QMessageBox(self)
+            box.setWindowTitle(_M1_TITLE)
+            box.setText(
                 f'Есть очень близкая частота '
                 f'{self._m1_fmt_mhz(neighbor)} МГц\n'
                 f'(разница {self._format_freq(diff_mhz * 1e6)}).\n\n'
-                'Добавить всё равно?')
-            if ans is not QMessageBox.StandardButton.Yes:
+                'Добавить новую частоту, заменить близкую или отказаться?')
+            b_add = box.addButton('Добавить',
+                                  QMessageBox.ButtonRole.AcceptRole)
+            b_repl = box.addButton('Заменить',
+                                   QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton('Нет', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_repl:
+                idx = self._m1_find(neighbor)
+                if idx is not None:
+                    self._m1_table.removeRow(idx)
+                    self._m1_freqs.pop(idx)
+                    self._results_refresh()
+                # замена = удалить близкую и продолжить добавление
+            elif box.clickedButton() is not b_add:
                 return False
         idx = self._m1_add_row(freq_mhz, usn, un)
         self._m1_select_row(idx)
@@ -698,8 +717,17 @@ class Method1Mixin:
     # --- Кнопки добавления частот ------------------------------------------
 
     def _m1_add_cf_clicked(self) -> None:
-        """+Fц: центральная частота графика из метки CF."""
-        hz = self._freq_text_to_hz(self.label_center)
+        """+Fц: центральная частота графика — из диапазона оси X.
+
+        Ось точнее метки CF: метка — округлённый текст (~3 знака МГц),
+        ось несёт полную частоту в Гц. Метка — запасной источник,
+        пока кадров от прибора ещё не было.
+        """
+        if (getattr(self, '_current_x_min', None) is not None
+                and getattr(self, '_current_x_max', None) is not None):
+            hz = (self._current_x_min + self._current_x_max) / 2
+        else:
+            hz = self._freq_text_to_hz(self.label_center)
         if hz is None:
             QMessageBox.warning(self, _M1_TITLE,
                                 'Центральная частота не определена.')
@@ -1427,7 +1455,7 @@ class Method1Mixin:
         for key in ('m1_open', 'm1_save', 'm1_clear',
                     'm1_add_cf', 'm1_add_mrk', 'm1_add_df', 'm1_search',
                     'm1_harmonic', 'm1_ft_copy', 'm1_gen_list',
-                    'tb_ft', 'm1_ft_step'
+                    'tb_ft', 'm1_ft_step',
                     'm1_s', 'm1_n', 'm1_accum',
                     'm1_sel_only', 'm1_screens', 'm1_det_s', 'm1_det_n',
                     'm1_acc_s', 'm1_acc_n'):

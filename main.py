@@ -48,7 +48,7 @@ def main():
     from gui.main_window import MainWindow, apply_window_bg
     apply_window_bg(app)
     win = MainWindow()
-    win.setWindowTitle('Управление измерениями')
+    win.setWindowTitle('Палитра')
     win.show()
     sys.exit(app.exec())
 
