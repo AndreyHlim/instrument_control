@@ -16,15 +16,15 @@ SECTION_SINGEN = [
             {
                 "type": "radio",
                 "key": "radio_src_jack",
-                "text": "jack ПК",
+                "text": "Аудиовыход ПК",
                 "checked": True,
-                "stretch": 3,
+                "stretch": 2,
             },
             {
                 "type": "radio",
                 "key": "radio_src_ext",
                 "text": "IP генератор",
-                "stretch": 4,
+                "stretch": 1,
             },
         ],
     },

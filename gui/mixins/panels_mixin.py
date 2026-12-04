@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QSizePolicy,
                              QSpacerItem, QToolButton, QVBoxLayout, QWidget)
 
 from gui.controls import fsva3013_ctrl as FSVA
-from gui.controls.agilent_33220a import SECTION_SINGEN
+from gui.controls.singen import SECTION_SINGEN
 from gui.controls.connect import SECTION_INSTR
 from gui.controls.controls import CollapsibleSection
 from gui.controls.methods.method_1 import SECTION_M1

@@ -723,6 +723,7 @@ class RS_FSVA3013:
             'DBUV_HZ': 'dBµV/Hz',
             'DBMV_HZ': 'dBmV/Hz',
             'DBUV/M': 'dBµV/m',
+            'DBUA/M': 'dBµA/m',
             'DBMV/M': 'dBmV/m'
         }
         return val_set[amp_unit_val]
@@ -753,7 +754,7 @@ class RS_FSVA3013:
         self._resource.write(f':CALC:UNIT:POW {val_set[val]}')
 
     def set_auto_scale(self):
-        """Установить автомасштаб"""
+        """Установить автомасштаб."""
         self._resource.write(':DISP:WIND1:SUBW:TRAC:Y:SCAL:AUTO ONCE')
 
     def settings_start(self) -> None:
