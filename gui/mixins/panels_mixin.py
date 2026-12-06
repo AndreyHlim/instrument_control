@@ -1,7 +1,8 @@
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QSizePolicy,
-                             QSpacerItem, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QScrollArea,
+                             QSizePolicy, QSpacerItem, QToolButton,
+                             QVBoxLayout, QWidget, QFrame)
 
 from gui.controls import fsva3013_ctrl as FSVA
 from gui.controls.connect import SECTION_INSTR
@@ -31,9 +32,28 @@ class PanelsMixin:
         self.settings_right_panel()
 
     def settings_left_panel(self) -> None:
-        """Создать и наполнить сворачивающиеся секции левой панели."""
-        layout = self.findChild(QFormLayout, 'layout_left')
-        layout.setSpacing(5)
+        """Создать и наполнить сворачивающиеся секции левой панели.
+
+        Секции живут в собственном контейнере внутри QScrollArea:
+        когда сумма раскрытых секций выше окна, появляется вертикальная
+        прокрутка вместо сжатия контролов. layout_left из .ui остаётся
+        пустым и служит только посадочным местом области прокрутки.
+        """
+        form = self.findChild(QFormLayout, 'layout_left')
+        form.setSpacing(5)
+
+        holder = form.parentWidget()    # formLayoutWidget из .ui
+        parent = holder.parentWidget()  # «widget» — контейнер левой панели
+        if parent.layout() is None:
+            lay = QVBoxLayout(parent)
+            lay.setContentsMargins(5, 5, 5, 5)
+            lay.setSpacing(0)
+            lay.addWidget(holder)
+
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(5)
 
         self.sec_instr = CollapsibleSection("Подключение к приборам")
         self.sec_instr.add_inputs(SECTION_INSTR)
@@ -71,15 +91,23 @@ class PanelsMixin:
         self.sec_mrk.add_inputs(FSVA.SECTION_MRK)
         self.sec_mrk._toggle(False)
 
-        layout.addWidget(self.sec_instr)
-        layout.addWidget(self.sec_rfgen)
-        layout.addWidget(self.sec_singen)
-        layout.addWidget(self.sec_ampl)
-        layout.addWidget(self.sec_freq)
-        layout.addWidget(self.sec_rbw)
-        layout.addWidget(self.sec_sweep)
-        layout.addWidget(self.sec_traces)
-        layout.addWidget(self.sec_mrk)
+        for sec in (self.sec_instr, self.sec_rfgen, self.sec_singen,
+                    self.sec_ampl, self.sec_freq, self.sec_rbw,
+                    self.sec_sweep, self.sec_traces, self.sec_mrk):
+            lay.addWidget(sec)
+
+        # Всё лишнее место — в пустую строку: секции прижаты к верху
+        spacer = QSpacerItem(
+            20, 0,
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+        lay.addSpacerItem(spacer)
+
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setStyleSheet(Style.SCROLL_AREA)
+        area.setWidget(content)
+        form.addRow(area)
 
     def settings_mid_panel(self) -> None:
         """Настроить среднюю панель: графики и сопутствующие элементы."""

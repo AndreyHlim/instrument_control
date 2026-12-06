@@ -23,7 +23,7 @@ _COLORS_LIGHT = {
     'disabled_fg': '#777777',
     'ctrl_enable_text': '#000000',
     'border_ctrl': '#ababab',
-    'ctrl_hover_bg': '#bbbbbb',
+    'ctrl_hover_bg': "#bbbbbb",
     'ctrl_pressed_bg':  "#8ECE7F",  # '#d0d0d0',
     'select_bg': '#3399ff',
     'border': '#777777',
@@ -687,5 +687,30 @@ class Style(StrEnum):
         "}"
         "QToolButton:checked:hover {"
         f"background-color: {SELECT_COLOR_BG};"
+        "}"
+    )
+
+    # --- Область прокрутки левой панели -----------------------------------
+
+    SCROLL_AREA = (
+        "QScrollArea { border: none; background: transparent; }"
+        # Контейнер контента и вьюпорт — прозрачные: фон окна сквозь
+        "QScrollArea > QWidget > QWidget { background: transparent; }"
+        "QScrollBar:vertical {"
+        f"background: {WINDOW_BG};"
+        "width: 10px; margin: 0px;"
+        "}"
+        "QScrollBar::handle:vertical {"
+        f"background: {BORDER_CTRL_COLOR};"
+        "border-radius: 2px; min-height: 30px;"
+        "}"
+        "QScrollBar::handle:vertical:hover {"
+        f"background: {CTRL_HOVER_BG};"
+        "}"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {"
+        "height: 0px;"
+        "}"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {"
+        f"background: {WINDOW_BG};"
         "}"
     )
