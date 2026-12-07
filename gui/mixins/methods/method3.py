@@ -2,13 +2,19 @@
 
 Сборка содержимого секции: таблица диапазонов (валидация границ,
 добавление строки двойным кликом по пустому месту, удаление по
-Delete с подтверждением), таблица результатов сканирования
-(только чтение; двойной клик — перестройка анализатора), блок
-«Результаты измерений» (список частот + таблица звуков: выделение
-строки ставит частоту в tb_freq_sin). Двойной клик — перестройка анализатора
-(таблица и список частот), вне сканирования и прогона»
-Сканирование, кнопки звуков «Сохранить частоту/Сохранить все»
-и «Запуск» — заглушки, подключатся позже.
+Delete с подтверждением, проверка полноты строк при уходе фокуса
+и сворачивании секции — с предложением заполнить или удалить),
+таблица результатов сканирования (только чтение; двойной клик —
+перестройка анализатора), блок «Результаты измерений» (список
+частот + таблица звуков: выделение строки ставит частоту в
+tb_freq_sin). Двойной клик — по таблице результатов и по списку
+частот — перестраивает анализатор, вне сканирования и прогона.
+Фильтр по критерию скрывает в таблице результатов строки со значением
+∆ ниже критерия; график результатов при этом не меняется.
+«Перенести в измерения» переносит частоту выделенной строки в список
+носителей. Сканирование (Начать/Остановить), кнопки звуков
+«Сохранить частоту/Сохранить все» и «Запуск» — заглушки,
+подключатся позже.
 
 Предполагается, что у окна есть:
 - self.sec_method_3 (PanelsMixin._create_method_sections);
@@ -200,6 +206,26 @@ class Method3Mixin:
             t.editItem(t.item(r, col))
             return False
         return True
+
+    def _m3_apply_filter(self) -> None:
+        """Чекбокс «Фильтр по критерию»: скрыть слабые строки таблицы.
+
+        При включённом фильтре строки со значением ∆ (столбец 2)
+        строго меньше критерия скрываются (setRowHidden). Скрытие —
+        визуальное: рендер графика читает ячейки напрямую и скрытые
+        строки не различает — график не меняется, как и требует ТЗ.
+        Выключение снимает скрытие со всех строк.
+        """
+        t = self._m3_results
+        chk = self.sec_method_3.widgets['m3_filter_criterion']
+        if chk.isChecked():
+            crit = float(self.m3_criterion.value())
+            for r in range(t.rowCount()):
+                v = self._m3_parse_cell(t.item(r, 2))
+                t.setRowHidden(r, v is not None and v < crit)
+        else:
+            for r in range(t.rowCount()):
+                t.setRowHidden(r, False)
 
     def _setup_m3_results(self) -> None:
         """Таблица результатов сканирования: только чтение, нумерация
@@ -411,6 +437,7 @@ class Method3Mixin:
         w['m3_res_save'].clicked.connect(self._m3_res_save_clicked)
         w['m3_res_clear'].clicked.connect(self._m3_res_clear_clicked)
         w['m3_to_meas'].clicked.connect(self._m3_to_meas_clicked)
+        w['m3_filter_criterion'].toggled.connect(self._m3_apply_filter)
         # Диапазоны и звуки — при первом раскрытии секции
         self.sec_method_3.header_button.toggled.connect(
             self._m3_section_toggled)
@@ -603,8 +630,9 @@ class Method3Mixin:
     # --- Критерий и график --------------------------------------------------
 
     def _m3_criterion_changed(self, *_args) -> None:
-        """Спинбокс критерия: перерисовать график (линия и шкала)."""
+        """Спинбокс критерия: перерисовать график и применить фильтр."""
         self._results_refresh()
+        self._m3_apply_filter()
 
     def _m3_res_freqs(self) -> list[float]:
         """Частоты (МГц) из столбца 0 таблицы результатов сканирования."""
@@ -646,6 +674,8 @@ class Method3Mixin:
                 if c == 0:
                     it.setData(Qt.ItemDataRole.UserRole, f)   # полное значение
                 t.setItem(r, c, it)
+
+        self._m3_apply_filter()
 
     def _m3_fill_ranges(self, rows: list[tuple]) -> None:
         """Залить таблицу диапазонов из METHOD3['ranges_search'].
@@ -796,7 +826,7 @@ class Method3Mixin:
 
         Формат идентичен файлу открытия: частота, несущая, дельта —
         по одному значению в строке, разделитель '\t'. Частота —
-        в формате _m1_fmt_mhz (как в таблице), несущая и дельта — :g.
+        полное значение из UserRole (как в таблице), несущая и дельта — :g.
         """
         t = self._m3_results
         if t.rowCount() == 0:
@@ -812,10 +842,20 @@ class Method3Mixin:
         if not path.lower().endswith('.txt'):
             path += '.txt'
         lines = []
-        for i in range(self._m3_sounds_list.count()):
-            it = self._m3_sounds_list.item(i)
-            v_full = it.data(Qt.ItemDataRole.UserRole)
-            lines.append(str(v_full) if v_full is not None else it.text())
+        for r in range(t.rowCount()):
+            cells = []
+            for c in range(3):
+                it = t.item(r, c)
+                if it is None or not it.text().strip():
+                    cells.append('')
+                elif c == 0:
+                    v_full = it.data(Qt.ItemDataRole.UserRole)
+                    cells.append(str(v_full) if v_full is not None
+                                 else it.text())
+                else:
+                    v = self._m3_parse_cell(it)
+                    cells.append(f'{v:g}' if v is not None else '')
+            lines.append('\t'.join(cells))
         try:
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines) + '\n')
@@ -981,7 +1021,14 @@ class Method3Mixin:
                 f'Новых частот добавлено: {len(added)}')
 
     def _m3_snd_save_clicked(self) -> None:
-        """Сохранить список частот в txt: по одному на строку."""
+        """Сохранить список частот в txt: по одному на строку.
+
+        Частота — точное значение из UserRole элемента (полная точность,
+        без округления _m1_fmt_mhz); при отсутствии UserRole — текст
+        элемента (элементы, созданные старым кодом без UserRole).
+        Формат совпадает с _m3_read_freq_file — сохранённый список
+        загружается без потерь.
+        """
         if self._m3_sounds_list.count() == 0:
             QMessageBox.information(self, 'Сохранение списка',
                                     'Список пуст — сохранять нечего.')
@@ -994,8 +1041,11 @@ class Method3Mixin:
             return
         if not path.lower().endswith('.txt'):
             path += '.txt'
-        lines = [self._m3_sounds_list.item(i).text()
-                 for i in range(self._m3_sounds_list.count())]
+        lines = []
+        for i in range(self._m3_sounds_list.count()):
+            it = self._m3_sounds_list.item(i)
+            v_full = it.data(Qt.ItemDataRole.UserRole)
+            lines.append(str(v_full) if v_full is not None else it.text())
         try:
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines) + '\n')
