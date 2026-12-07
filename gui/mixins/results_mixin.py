@@ -99,17 +99,23 @@ class ResultsMixin:
     # --- Диспетчер активного метода ---------------------------------------
 
     def _set_active_method(self, num: int, checked: bool) -> None:
-        """Раскрыта секция метода num: сменить активный метод, перерисовать.
+        """Раскрыта/закрыта секция метода num: сменить активный метод.
 
-        Секция закрылась — активность не трогаем: в эксклюзивной группе
-        закрытие одной секции всегда сопровождается раскрытием другой,
-        чей toggled(True) придёт следом.
+        Раскрытие — сменить метод и перерисовать. Закрытие активной
+        секции — легальное состояние группы «все закрыты»: график
+        результатов очищается, активный метод сбрасывается. Если
+        следом раскрывается другая секция, её toggled(True) придёт
+        после закрытия и отрисует график заново — сброс остаётся
+        незаметным.
         """
-        if not checked:
+        if checked:
+            self._active_method_num = num
+            self._results_reset()
+            self._results_refresh()
             return
-        self._active_method_num = num
-        self._results_reset()
-        self._results_refresh()
+        if getattr(self, '_active_method_num', None) == num:
+            self._active_method_num = None
+            self._results_reset()
 
     def _results_refresh(self) -> None:
         """Прорисовать график результатов активным методом.
@@ -142,6 +148,7 @@ class ResultsMixin:
         self._res_y_min = self._res_y_max = None
         self.results_plot.getPlotItem().getViewBox().setLimits(
             xMin=0, xMax=1)
+        self.results_plot.setXRange(0, 1, padding=0)
 
         # Сценическая надпись рендера метода 1: не удаляется, а прячется —
         # при следующем refresh рендер покажет её заново

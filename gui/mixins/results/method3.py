@@ -9,7 +9,7 @@
 (МГц, столбец 0), Y — ∆ (столбец 2); строки с пустым ∆ пропускаются.
 Цвет — цвет основной трассы, без маркеров-символов. Ось X — от
 минимальной до максимальной частоты таблицы, без запаса; вертикали
-сетки — 20 равномерных по диапазону оси (не по строкам таблицы).
+сетки — «21 линия (20 промежутков)» по диапазону оси (не по строкам таблицы).
 
 Клик по полотну выделяет ближайшую по частоте строку таблицы;
 выделенная строка отмечается вертикальной линией, над верхней
@@ -49,13 +49,13 @@ class Method3ResultsMixin:
         # Кривая без символов-маркеров: на тысячах точек круглешки
         # не нужны; antialias=False — чётче линия и быстрее отрисовка
         curve = self.results_plot.plot(
-            [], [], pen=pg.mkPen(Style.MAIN_TRACE_COLOR, width=1.5),
+            [], [], pen=pg.mkPen(Style.ACC_TRACE_COLOR_2, width=0.5),
             antialias=False)
         curve.setSymbol(None)
         # Линия выделенной строки — как в методе 1
         sel_line = pg.InfiniteLine(
             angle=90, movable=False,
-            pen=pg.mkPen(Style.MAIN_TRACE_COLOR, width=1.5))
+            pen=pg.mkPen(Style.MAIN_TRACE_COLOR, width=0.5))
         sel_line.setVisible(False)
         self.results_plot.addItem(sel_line)
         items = [crit, curve, sel_line]
@@ -291,8 +291,8 @@ class Method3ResultsMixin:
         else:
             vb.setLimits(xMin=0, xMax=1)
             vb.enableAutoRange(axis=pg.ViewBox.XAxis)
-            self.results_plot.getAxis('bottom').setTicks([[]])
             self.results_plot.setXRange(0, 1, padding=0)
+            self.results_plot.getAxis('bottom').setTicks([[]])
             grid_x = []
         self.results_plot.setRange(yRange=(ymin, ymax), padding=0)
         self.results_plot.showGrid(x=False, y=False)

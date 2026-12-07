@@ -5,8 +5,8 @@
 Delete с подтверждением), таблица результатов сканирования
 (только чтение; двойной клик — перестройка анализатора), блок
 «Результаты измерений» (список частот + таблица звуков: выделение
-строки ставит частоту в tb_freq_sin). Сканирование, перенос
-«В измерения», кнопки звуков «Сохранить частоту/Сохранить все»
+строки ставит частоту в tb_freq_sin).
+Сканирование, кнопки звуков «Сохранить частоту/Сохранить все»
 и «Запуск» — заглушки, подключатся позже.
 
 Предполагается, что у окна есть:
@@ -63,6 +63,19 @@ class M3RangesTable(QTableWidget):
         super().keyPressEvent(event)
 
 
+class M3SoundsList(QListWidget):
+    """Список частот: Delete по выделенной строке — запрос удаления."""
+
+    delete_requested = pyqtSignal()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Delete and self.currentRow() >= 0:
+            self.delete_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class Method3Mixin:
     """Миксин: секция «Метод измерений 3»."""
 
@@ -111,7 +124,7 @@ class Method3Mixin:
 
     def _setup_m3_ranges(self) -> None:
         """Таблица диапазонов: равные колонки, редактирование по
-        двойному клику, валидация границ, высота 82 px."""
+        двойному клику, валидация границ, высота 128 px."""
         t = self._m3_ranges
         t.setHorizontalHeaderLabels(['Начало, МГц', 'Конец, МГц', 'Шаг, МГц'])
         t.setStyleSheet(Style.TABLE_BOX + '\n' + Style.TEXT_BOX)
@@ -222,11 +235,13 @@ class Method3Mixin:
             b.clicked.connect(slot)
             btns.addWidget(b)
         lv.addLayout(btns)
-        self._m3_sounds_list = QListWidget()
+        self._m3_sounds_list = M3SoundsList()
         self._m3_sounds_list.setStyleSheet(Style.LIST_BOX)
         self._m3_sounds_list.setFixedWidth(97)
         self._m3_sounds_list.itemSelectionChanged.connect(
             self._m3_list_selection_changed)
+        self._m3_sounds_list.delete_requested.connect(
+            self._m3_snd_delete_requested)
         lv.addWidget(self._m3_sounds_list)
 
         right = QWidget()
@@ -256,6 +271,45 @@ class Method3Mixin:
         row.addWidget(left, 0)
         row.addWidget(right, 1)
         return container
+
+    def _m3_snd_delete_requested(self) -> None:
+        """Delete в списке частот: удалить носитель и его данные.
+
+        Вне прогона «Запуск» (замок _m3_snd_seq). Носитель удаляется
+        из списка и словаря данных; данные остальных носителей не
+        трогаются — ключом данных служит частота, индексы не важны.
+        Если удалён активный носитель, активным становится соседний
+        (следующий, у конца — предыдущий), иначе активность снимается.
+        """
+        if self._m3_snd_seq is not None:
+            return
+        row = self._m3_sounds_list.currentRow()
+        if not 0 <= row < len(self._m3_carriers):
+            return
+        freq = self._m3_carriers[row]
+        if QMessageBox.question(
+                self, 'Удаление частоты',
+                f'Удалить частоту {self._m1_fmt_mhz(freq)} МГц '
+                'и результаты её измерений?') \
+                is not QMessageBox.StandardButton.Yes:
+            return
+
+        del self._m3_carrier_data[freq]
+        was_active = self._m3_active_carrier == freq
+        self._m3_sounds_list.takeItem(row)
+        del self._m3_carriers[row]
+
+        if not self._m3_carriers:
+            self._m3_active_carrier = None
+            self._m3_fill_sounds_table(None)
+            return
+        # Активный носитель: соседний на месте удалённого, у конца —
+        # предыдущий; если удаляли неактивный — активность сохранена
+        if was_active:
+            self._m3_active_carrier = self._m3_carriers[min(
+                row, len(self._m3_carriers) - 1)]
+            self._m3_sounds_list.setCurrentRow(
+                min(row, self._m3_sounds_list.count() - 1))
 
     # --- Привязки и загрузка данных ---------------------------------------
 
@@ -326,6 +380,7 @@ class Method3Mixin:
             return
         self._m3_loaded = True
         self._m3_sounds = [float(v) for v in METHOD3.get('sounds', [])]
+        self._m3_fill_ranges(METHOD3.get('ranges_search', []))
         self._m3_carriers = []
         self._m3_carrier_data = {}
         self._m3_active_carrier = None
@@ -344,7 +399,11 @@ class Method3Mixin:
 
     @staticmethod
     def _m3_parse_cell(it) -> float | None:
-        """Число из ячейки (запятая = точка) или None."""
+        """Число из ячейки (запятая = точка) или None.
+
+        nan/inf бракуются: это корректные вызовы float, но не
+        измеренные значения — в кривой и таблице им не место.
+        """
         if it is None:
             return None
         try:
@@ -497,6 +556,25 @@ class Method3Mixin:
                     it.setData(Qt.ItemDataRole.UserRole, f)   # полное значение
                 t.setItem(r, c, it)
 
+    def _m3_fill_ranges(self, rows: list[tuple]) -> None:
+        """Залить таблицу диапазонов из METHOD3['ranges_search'].
+
+        rows — список кортежей из трёх float: (начало, конец, шаг).
+        Глушитель обязателен: itemChanged заливки триггерит
+        _m3_ranges_item_changed, а валидатор откатит значения
+        (сравнение «Начало k+1 < Конец k» по ходу заливки ложно).
+        """
+        t = self._m3_ranges
+        self._m3_suppress = True
+        t.setRowCount(0)
+        for r, (start, end, step) in enumerate(rows):
+            t.insertRow(r)
+            for c, v in enumerate((start, end, step)):
+                it = QTableWidgetItem(f'{v:g}')
+                it.setTextAlignment(_CENTER)
+                t.setItem(r, c, it)
+        self._m3_suppress = False
+
     # --- Результаты сканирования: файлы -----------------------------------
 
     @staticmethod
@@ -528,9 +606,12 @@ class Method3Mixin:
             vals = []
             for p in parts:
                 try:
-                    vals.append(float(p.strip().replace(',', '.')))
+                    v = float(p.strip().replace(',', '.'))
                 except ValueError:
                     return None
+                if not math.isfinite(v):
+                    return None
+                vals.append(v)
             return tuple(vals)
 
         def num_or_none(p: str) -> float | None:
@@ -617,6 +698,7 @@ class Method3Mixin:
             return
         self._m3_fill_results(rows)
         self._results_refresh()
+        self._results_expand()
 
     def _m3_res_save_clicked(self) -> None:
         """Сохранить таблицу результатов: три столбца через TAB.
@@ -724,12 +806,13 @@ class Method3Mixin:
     # --- Список частот (кнопки над списком) ---------------------------------
 
     def _m3_snd_open_clicked(self) -> None:
-        """Открыть txt со списком частот: заменить список носителей.
+        """Открыть txt со списком частот: заменить или дополнить список.
 
-        Файл несёт только частоты — данные измерений не входят и
-        при загрузке теряются. Для каждой частоты создаётся пустой
-        носитель; активным становится первый. Дубликаты файла
-        пропускаются молча: ключом данных служит сама частота.
+        Если в списке уже есть частоты — диалог: «Заменить», «Добавить»
+        или «Отмена». Замена стирает носители и их данные измерений;
+        добавление вливает только новые частоты — дубликаты и файла,
+        и списка пропускаются. После замены активен первый носитель,
+        после добавления — первый из добавленных.
         """
         path, _ = QFileDialog.getOpenFileName(
             self, 'Загрузка списка', self.work_dir(),
@@ -739,23 +822,78 @@ class Method3Mixin:
         freqs = self._m3_read_freq_file(path)
         if freqs is None:
             return
+        if not freqs:
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                'В файле нет частот — список не изменён.')
+            return
+
+        replace = True
+        if self._m3_carriers:
+            box = QMessageBox(self)
+            box.setWindowTitle('Загрузка списка')
+            box.setText('В списке уже есть частоты. Заменить их '
+                        'частотами из файла или добавить к имеющимся?')
+            b_replace = box.addButton(
+                'Заменить', QMessageBox.ButtonRole.YesRole)
+            b_add = box.addButton(
+                'Добавить', QMessageBox.ButtonRole.NoRole)
+            box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_add:
+                replace = False
+            elif box.clickedButton() is not b_replace:
+                return   # «Отмена»: список не трогаем
+
         self._m3_suppress = True
-        self._m3_sounds_list.clear()
-        self._m3_suppress = False
-        self._m3_carriers = []
-        self._m3_carrier_data = {}
+        first_new_row = None
+        added: list[float] = []
+        skipped: list[float] = []
+        if replace:
+            self._m3_sounds_list.clear()
+            self._m3_carriers = []
+            self._m3_carrier_data = {}
         for f in freqs:
             if f in self._m3_carriers:
+                if f not in skipped:
+                    skipped.append(f)
                 continue
             self._m3_carriers.append(f)
             self._m3_carrier_data[f] = [[None, None]
                                         for _ in self._m3_sounds]
             self._m3_sounds_list.addItem(self._m1_fmt_mhz(f))
-        if self._m3_carriers:
-            self._m3_sounds_list.setCurrentRow(0)
+            added.append(f)
+            if first_new_row is None:
+                first_new_row = self._m3_sounds_list.count() - 1
+        self._m3_suppress = False
+
+        if replace:
+            if self._m3_carriers:
+                self._m3_sounds_list.setCurrentRow(0)
+            else:
+                self._m3_active_carrier = None
+                self._m3_fill_sounds_table(None)
+        elif first_new_row is not None:
+            self._m3_sounds_list.setCurrentRow(first_new_row)
+
+        if skipped:
+            # Столбик частот — в порядке следования в файле,
+            # без повторов (в файле могут быть дублей и по две)
+            lines = '\n'.join(f'  {self._m1_fmt_mhz(f)}' for f in skipped)
+            head = ('Пропущены частоты, уже имеющиеся в списке:\n'
+                    if self._m3_carriers else
+                    'В файле нет частот:\n')
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                f'Новых частот добавлено: {len(added)}\n\n' + head + lines)
+        elif not added:
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                'В файле нет новых частот — все уже есть в списке.')
         else:
-            self._m3_active_carrier = None
-            self._m3_fill_sounds_table(None)
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                f'Новых частот добавлено: {len(added)}')
 
     def _m3_snd_save_clicked(self) -> None:
         """Сохранить список частот в txt: по одному на строку."""
