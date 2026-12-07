@@ -5,7 +5,8 @@
 Delete с подтверждением), таблица результатов сканирования
 (только чтение; двойной клик — перестройка анализатора), блок
 «Результаты измерений» (список частот + таблица звуков: выделение
-строки ставит частоту в tb_freq_sin).
+строки ставит частоту в tb_freq_sin). Двойной клик — перестройка анализатора
+(таблица и список частот), вне сканирования и прогона»
 Сканирование, кнопки звуков «Сохранить частоту/Сохранить все»
 и «Запуск» — заглушки, подключатся позже.
 
@@ -18,15 +19,16 @@ Delete с подтверждением), таблица результатов �
 - self._results_refresh (ResultsMixin).
 """
 
-import os
 import math
+import os
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout,
-                             QHeaderView, QListWidget, QMessageBox,
-                             QPushButton, QSizePolicy, QTableWidget,
-                             QTableWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
+                             QHBoxLayout, QHeaderView, QListWidget,
+                             QListWidgetItem, QMessageBox, QPushButton,
+                             QSizePolicy, QTableWidget, QTableWidgetItem,
+                             QVBoxLayout, QWidget)
 
 from function import resource_path
 from gui.controls.methods.method_3 import SECTION_M3_BOTTOM, SECTION_M3_MID
@@ -47,6 +49,7 @@ class M3RangesTable(QTableWidget):
 
     delete_requested = pyqtSignal()
     add_row_requested = pyqtSignal()
+    focus_lost = pyqtSignal()
 
     def mouseDoubleClickEvent(self, event) -> None:
         if not self.indexAt(event.position().toPoint()).isValid():
@@ -54,6 +57,16 @@ class M3RangesTable(QTableWidget):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        # Фокус внутри таблицы (редактор ячейки, вьюпорт) — не уход:
+        # проверку полноты запускаем только при переходе в чужой виджет
+        new = QApplication.focusWidget()
+        if new is not None and self.isAncestorOf(new):
+            return
+        if self.window().isActiveWindow():
+            self.focus_lost.emit()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Delete:
@@ -94,6 +107,7 @@ class Method3Mixin:
         self._m3_carrier_data: dict[float, list] = {}  # носитель → значения
         self._m3_active_carrier: float | None = None
         self._m3_sounds: list[float] = []     # шаблон строк (частоты звуков)
+        self._m3_check_busy = False   # повторный вход в проверку полноты
 
         self._m3_ranges = M3RangesTable(0, 3)
         self._setup_m3_ranges()
@@ -148,6 +162,44 @@ class Method3Mixin:
         t.cellDoubleClicked.connect(self._m3_ranges_backup_cell)
         t.delete_requested.connect(self._m3_delete_ranges)
         t.add_row_requested.connect(self._m3_ranges_add_row)
+        t.focus_lost.connect(self._m3_ranges_focus_lost)
+
+    def _m3_ranges_check_incomplete(self) -> bool:
+        """Найти неполную строку диапазонов: предложить заполнить или удалить.
+
+        Неполная — строка, где хотя бы одна ячейка пустая или
+        нечисловая. «Заполнить» — курсор в первую пустую ячейку
+        с открытием редактора (возвращает False); «Удалить строку» —
+        строка удаляется (возвращает True). Все строки полные — True.
+        """
+        if self._m3_check_busy:
+            return True   # проверка уже идёт — вложенный вызов не мешает
+        t = self._m3_ranges
+        for r in range(t.rowCount()):
+            missing = [c for c in range(3)
+                       if self._m3_parse_cell(t.item(r, c)) is None]
+            if not missing:
+                continue
+            self._m3_check_busy = True
+            box = QMessageBox(self)
+            box.setWindowTitle(_M3_TITLE)
+            box.setText(f'Строка {r + 1} диапазонов заполнена не полностью.')
+            box.addButton(
+                'Заполнить', QMessageBox.ButtonRole.YesRole)
+            b_del = box.addButton(
+                'Удалить строку', QMessageBox.ButtonRole.NoRole)
+            box.exec()
+            self._m3_check_busy = False
+            if box.clickedButton() is b_del:
+                self._m3_suppress = True
+                t.removeRow(r)
+                self._m3_suppress = False
+                return True
+            col = missing[0]
+            t.setCurrentCell(r, col)
+            t.editItem(t.item(r, col))
+            return False
+        return True
 
     def _setup_m3_results(self) -> None:
         """Таблица результатов сканирования: только чтение, нумерация
@@ -242,6 +294,8 @@ class Method3Mixin:
             self._m3_list_selection_changed)
         self._m3_sounds_list.delete_requested.connect(
             self._m3_snd_delete_requested)
+        self._m3_sounds_list.itemDoubleClicked.connect(
+            self._m3_snd_list_double_clicked)
         lv.addWidget(self._m3_sounds_list)
 
         right = QWidget()
@@ -311,6 +365,27 @@ class Method3Mixin:
             self._m3_sounds_list.setCurrentRow(
                 min(row, self._m3_sounds_list.count() - 1))
 
+    def _m3_snd_list_double_clicked(self, item) -> None:
+        """Двойной клик по частоте списка: выделить и перестроить.
+
+        Строка становится текущей — таблица звуков показывает данные
+        этого носителя, частота уходит в tb_freq_sin. Анализатор
+        перестраивается на точную частоту из UserRole (при отсутствии
+        — разбор отображаемого текста). Вне сканирования (_m3_seq)
+        и прогона измерений (_m3_snd_seq).
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        row = self._m3_sounds_list.row(item)
+        if row < 0:
+            return
+        self._m3_sounds_list.setCurrentRow(row)
+        f = item.data(Qt.ItemDataRole.UserRole)
+        if f is None:
+            f = self._m3_parse_cell(item)
+        if f is not None:
+            self._send_cmd(f'set_cf:{f * 1e6:.0f}')
+
     # --- Привязки и загрузка данных ---------------------------------------
 
     def _m3_wire_controls(self) -> None:
@@ -343,7 +418,20 @@ class Method3Mixin:
     def _m3_section_toggled(self, checked: bool) -> None:
         if checked:
             self._m3_load_data()
-        self._m3_apply_section_stretch(checked)
+            self._m3_apply_section_stretch(True)
+            return
+        if not self._m3_ranges_check_incomplete():
+            # Пользователь выбрал «Заполнить» — секция возвращается
+            # раскрытой: setChecked(True) синхронно перезапустит
+            # этот обработчик в ветке checked, и False-действия
+            # (сжатие) не выполнятся
+            self.sec_method_3.header_button.setChecked(True)
+            return
+        self._m3_apply_section_stretch(False)
+
+    def _m3_ranges_focus_lost(self) -> None:
+        """Фокус ушёл из таблицы диапазонов: проверить полноту строк."""
+        self._m3_ranges_check_incomplete()
 
     def _m3_apply_section_stretch(self, expanded: bool) -> None:
         """Высотная политика секции метода 3: раскрыта — забирает
@@ -529,9 +617,12 @@ class Method3Mixin:
         return out
 
     def _m3_res_double_clicked(self, row: int, col: int) -> None:
-        """Двойной клик по строке: перестроить анализатор на частоту."""
-        if self._m3_seq is not None:
-            return   # во время сканирования перестраивать нечего
+        """Двойной клик по строке: перестроить анализатор на частоту.
+
+        Вне сканирования (_m3_seq) и прогона измерений (_m3_snd_seq).
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
         freq = self._m3_parse_cell(self._m3_results.item(row, 0))
         if freq is None:
             return
@@ -721,20 +812,10 @@ class Method3Mixin:
         if not path.lower().endswith('.txt'):
             path += '.txt'
         lines = []
-        for r in range(t.rowCount()):
-            cells = []
-            for c in range(3):
-                it = t.item(r, c)
-                if it is None or not it.text().strip():
-                    cells.append('')
-                elif c == 0:
-                    v_full = it.data(Qt.ItemDataRole.UserRole)
-                    cells.append(str(v_full) if v_full is not None
-                                 else it.text())
-                else:
-                    v = self._m3_parse_cell(it)
-                    cells.append(f'{v:g}' if v is not None else '')
-            lines.append('\t'.join(cells))
+        for i in range(self._m3_sounds_list.count()):
+            it = self._m3_sounds_list.item(i)
+            v_full = it.data(Qt.ItemDataRole.UserRole)
+            lines.append(str(v_full) if v_full is not None else it.text())
         try:
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines) + '\n')
@@ -791,7 +872,9 @@ class Method3Mixin:
         self._m3_carriers.append(freq)
         self._m3_carrier_data[freq] = [[None, None]
                                        for _ in self._m3_sounds]
-        self._m3_sounds_list.addItem(self._m1_fmt_mhz(freq))
+        lst_item = QListWidgetItem(self._m1_fmt_mhz(freq))
+        lst_item.setData(Qt.ItemDataRole.UserRole, freq)
+        self._m3_sounds_list.addItem(lst_item)
         self._m3_sounds_list.setCurrentRow(self._m3_sounds_list.count() - 1)
 
     def _m3_snd_play_clicked(self) -> None:
@@ -861,7 +944,9 @@ class Method3Mixin:
             self._m3_carriers.append(f)
             self._m3_carrier_data[f] = [[None, None]
                                         for _ in self._m3_sounds]
-            self._m3_sounds_list.addItem(self._m1_fmt_mhz(f))
+            lst_item = QListWidgetItem(self._m1_fmt_mhz(f))
+            lst_item.setData(Qt.ItemDataRole.UserRole, f)
+            self._m3_sounds_list.addItem(lst_item)
             added.append(f)
             if first_new_row is None:
                 first_new_row = self._m3_sounds_list.count() - 1

@@ -1,8 +1,8 @@
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QScrollArea,
-                             QSizePolicy, QSpacerItem, QToolButton,
-                             QVBoxLayout, QWidget, QFrame)
+from PyQt6.QtWidgets import (QFormLayout, QFrame, QHBoxLayout, QLabel,
+                             QScrollArea, QSizePolicy, QSpacerItem,
+                             QToolButton, QVBoxLayout, QWidget)
 
 from gui.controls import fsva3013_ctrl as FSVA
 from gui.controls.connect import SECTION_INSTR

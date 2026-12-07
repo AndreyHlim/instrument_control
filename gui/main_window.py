@@ -14,11 +14,13 @@ from gui.mixins.controls_mixin import ControlsMixin
 from gui.mixins.markers_mixin import MarkersMixin
 from gui.mixins.methods.method1 import Method1Mixin
 from gui.mixins.methods.method2 import Method2Mixin
+from gui.mixins.methods.method3 import Method3Mixin
 from gui.mixins.panels_mixin import PanelsMixin
 from gui.mixins.plot_actions_mixin import PlotActionsMixin
 from gui.mixins.plot_mixin import PlotMixin
 from gui.mixins.results.method1 import Method1ResultsMixin
 from gui.mixins.results.method2 import Method2ResultsMixin
+from gui.mixins.results.method3 import Method3ResultsMixin
 from gui.mixins.results_mixin import ResultsMixin
 from gui.mixins.rfgen_mixin import RfGenMixin
 from gui.mixins.signals_mixin import SignalsMixin
@@ -27,8 +29,6 @@ from gui.mixins.state_mixin import StateMixin
 from gui.mixins.waterfall_mixin import WaterfallMixin
 from gui.mixins.workdir_mixin import WorkDirMixin
 from gui.styles import CTRL_ENABLE_TEXT, WINDOW_BG, Style, light_theme
-from gui.mixins.methods.method3 import Method3Mixin
-from gui.mixins.results.method3 import Method3ResultsMixin
 
 _DWM_DARK_ATTRS = (20, 19)   # 19 — старые сборки Win10
 
