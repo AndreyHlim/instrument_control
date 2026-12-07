@@ -27,6 +27,8 @@ from gui.mixins.state_mixin import StateMixin
 from gui.mixins.waterfall_mixin import WaterfallMixin
 from gui.mixins.workdir_mixin import WorkDirMixin
 from gui.styles import CTRL_ENABLE_TEXT, WINDOW_BG, Style, light_theme
+from gui.mixins.methods.method3 import Method3Mixin
+from gui.mixins.results.method3 import Method3ResultsMixin
 
 _DWM_DARK_ATTRS = (20, 19)   # 19 — старые сборки Win10
 
@@ -122,8 +124,8 @@ class MainWindow(
     QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
     ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
-    RfGenMixin, Method1ResultsMixin, Method2ResultsMixin,
-    Method2Mixin, Method1Mixin,
+    RfGenMixin, Method1ResultsMixin, Method2ResultsMixin, Method3ResultsMixin,
+    Method2Mixin, Method1Mixin, Method3Mixin,
 ):
     def __init__(self):
         super().__init__()

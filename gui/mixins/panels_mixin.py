@@ -182,6 +182,7 @@ class PanelsMixin:
         self.layout_right.setItem(
             self.layout_right.rowCount(),
             QFormLayout.ItemRole.SpanningRole, spacer)
+        self._right_spacer = spacer
 
         header_container.mousePressEvent = lambda event: (
             self.but_right_toggle.setChecked(
@@ -225,6 +226,8 @@ class PanelsMixin:
         self.settings_method_1()
         # Метод 2: таблица и обработчики (Method2Mixin)
         self.settings_method_2()
+        # Метод 3: таблицы, список, обработчики (Method3Mixin)
+        self.settings_method_3()
 
     def _add_method_section(self, title: str) -> CollapsibleSection:
         """Создать одну секцию метода: свёрнутая, прижата к верху панели."""
