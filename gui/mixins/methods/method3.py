@@ -10,7 +10,10 @@ Delete с подтверждением, проверка полноты стро
 tb_freq_sin). Двойной клик — по таблице результатов и по списку
 частот — перестраивает анализатор, вне сканирования и прогона.
 Фильтр по критерию скрывает в таблице результатов строки со значением
-∆ ниже критерия; график результатов при этом не меняется.
+∆ ниже критерия; «Объединять широкие» (активна только с фильтром)
+в каждом непрерывном блоке видимых строк оставляет строку
+с максимальным ∆. Оба фильтра меняют только видимость строк — график
+результатов не меняется.
 «Перенести в измерения» переносит частоту выделенной строки в список
 носителей. Сканирование (Начать/Остановить), кнопки звуков
 «Сохранить частоту/Сохранить все» и «Запуск» — заглушки,
@@ -208,17 +211,19 @@ class Method3Mixin:
         return True
 
     def _m3_apply_filter(self) -> None:
-        """Чекбокс «Фильтр по критерию»: скрыть слабые строки таблицы.
+        """Пересчитать видимость строк таблицы результатов.
 
-        При включённом фильтре строки со значением ∆ (столбец 2)
-        строго меньше критерия скрываются (setRowHidden). Скрытие —
-        визуальное: рендер графика читает ячейки напрямую и скрытые
-        строки не различает — график не меняется, как и требует ТЗ.
-        Выключение снимает скрытие со всех строк.
+        Шаг 1 — фильтр по критерию: при включённом чекбоксе скрыть
+        строки с ∆ (столбец 2) строго меньше критерия; выключение
+        снимает скрытие со всех строк. Шаг 2 — «Объединять широкие»:
+        в каждом блоке подряд идущих видимых строк (номера различаются
+        на 1, скрытых между ними нет) оставить только строку
+        с максимальным ∆. Обе операции — визуальные (setRowHidden):
+        график читает ячейки напрямую и скрытых строк не различает,
+        как и требует ТЗ.
         """
         t = self._m3_results
-        chk = self.sec_method_3.widgets['m3_filter_criterion']
-        if chk.isChecked():
+        if self.sec_method_3.widgets['m3_filter_criterion'].isChecked():
             crit = float(self.m3_criterion.value())
             for r in range(t.rowCount()):
                 v = self._m3_parse_cell(t.item(r, 2))
@@ -226,6 +231,21 @@ class Method3Mixin:
         else:
             for r in range(t.rowCount()):
                 t.setRowHidden(r, False)
+        self._m3_merge_wide_pass()
+
+    def _m3_filter_toggled(self, checked: bool) -> None:
+        """Чекбокс «Фильтр по критерию»: доступность «Объединять широкие».
+
+        При выключении фильтра галочка объединения снимается (это
+        триггерит пересчёт видимости) и чекбокс гасится: без фильтра
+        объединять нечего — непрерывные блоки определены через
+        отсутствие скрытых строк. При включении — разблокируется.
+        """
+        w = self.sec_method_3.widgets
+        if not checked:
+            w['m3_merge_wide'].setChecked(False)
+        w['m3_merge_wide'].setEnabled(checked)
+        self._m3_apply_filter()
 
     def _setup_m3_results(self) -> None:
         """Таблица результатов сканирования: только чтение, нумерация
@@ -251,6 +271,47 @@ class Method3Mixin:
         t.setSizePolicy(QSizePolicy.Policy.Expanding,
                         QSizePolicy.Policy.Expanding)
         t.cellDoubleClicked.connect(self._m3_res_double_clicked)
+
+    def _m3_merge_wide_pass(self) -> None:
+        """«Объединять широкие»: в непрерывном блоке оставить максимум ∆.
+
+        Непрерывный блок — последовательность видимых (после фильтра
+        по критерию) строк с исходными номерами, идущими подряд
+        без скрытых между ними: соседи, у которых номера отличаются
+        ровно на 1, продолжают блок, всё прочее (скрытая строка,
+        пропуск, начало таблицы) — начало нового блока. Привязки
+        к сетке диапазонов нет: сетка сканирования нигде не
+        сохраняется, частоты к ней «копейка в копейку» не лежат.
+        В блоке из двух и более строк скрываются все, кроме строки
+        с максимальным ∆ (при равенстве — первая).
+        """
+        if not self.sec_method_3.widgets['m3_merge_wide'].isChecked():
+            return
+        t = self._m3_results
+        blocks: list[list[tuple[int, float | None]]] = []
+        block: list[tuple[int, float | None]] = []
+        for r in range(t.rowCount()):
+            if t.isRowHidden(r):
+                continue
+            d = self._m3_parse_cell(t.item(r, 2))
+            if block and block[-1][0] == r - 1:
+                block.append((r, d))
+            else:
+                if block:
+                    blocks.append(block)
+                block = [(r, d)]
+        if block:
+            blocks.append(block)
+
+        for blk in blocks:
+            if len(blk) <= 1:
+                continue
+            best = max(range(len(blk)),
+                       key=lambda i: blk[i][1]
+                       if blk[i][1] is not None else -math.inf)
+            for i, (row, _d) in enumerate(blk):
+                if i != best:
+                    t.setRowHidden(row, True)
 
     def _setup_m3_sounds(self) -> None:
         """Таблица звуков: заголовки из METHOD3, нумерация отключена,
@@ -437,7 +498,10 @@ class Method3Mixin:
         w['m3_res_save'].clicked.connect(self._m3_res_save_clicked)
         w['m3_res_clear'].clicked.connect(self._m3_res_clear_clicked)
         w['m3_to_meas'].clicked.connect(self._m3_to_meas_clicked)
-        w['m3_filter_criterion'].toggled.connect(self._m3_apply_filter)
+        # «Объединять широкие» доступна только при включённом фильтре
+        w['m3_merge_wide'].setEnabled(False)
+        w['m3_filter_criterion'].toggled.connect(self._m3_filter_toggled)
+        w['m3_merge_wide'].toggled.connect(self._m3_apply_filter)
         # Диапазоны и звуки — при первом раскрытии секции
         self.sec_method_3.header_button.toggled.connect(
             self._m3_section_toggled)
