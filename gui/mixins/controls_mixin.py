@@ -9,7 +9,6 @@ class ControlsMixin:
       self.sec_sweep / self.sec_mrk
       (создаются в panels_mixin.settings_left_panel);
     - self._trace_worker (создаётся ConnectionMixin.preparation_variables);
-    - self._marker_centered (инициализируется до первого _send_cmd).
     """
 
     def initialization_form_elements_connect(self) -> None:
@@ -109,11 +108,9 @@ class ControlsMixin:
             При неподключённом приборе (worker is None) команда
             молча игнорируется. Побочные эффекты: снимает паузу
             (PlotActionsMixin._user_send), помечает
-            self._marker_centered = True.
         """
         if self._trace_worker is not None:
             self._user_send(command)
-            self._marker_centered = True
 
     def _set_analyzer_controls_enabled(self, enabled: bool) -> None:
         """Блокировать/разблокировать элементы управления анализатором.

@@ -15,8 +15,17 @@ tb_freq_sin). Двойной клик — по таблице результат
 с максимальным ∆. Оба фильтра меняют только видимость строк — график
 результатов не меняется.
 «Перенести в измерения» переносит частоту выделенной строки в список
-носителей. Сканирование (Начать/Остановить), кнопки звуков
-«Сохранить частоту/Сохранить все» и «Запуск» — заглушки,
+носителей. Сканирование (Начать/Остановить) — автомат на сигналах worker
+(state_ready/sweeps_done): генератор ВЧ идёт по номинальной сетке
+(начало диапазона + k×шаг), анализатор встаёт на прошлый фактический
+пик + шаг (цепочка фактических частот — сигнал не уходит из спана
+при дрейфе), поисковый пинг уточняет центр на фактическом пике,
+N развёрток накапливают трассу (среднее/максимум/минимум) — штатная Трасса 1:
+Hold между точками, On на время пакета; после скана остаётся в Hold
+с кривой на экране;
+строка пишется в таблицу; НЧ-генерация включается на время скана,
+после скана развёртка возвращается в Continuous.
+Кнопки звуков «Сохранить частоту/Сохранить все» и «Запуск» — заглушки,
 подключатся позже.
 
 Предполагается, что у окна есть:
@@ -31,7 +40,8 @@ tb_freq_sin). Двойной клик — по таблице результат
 import math
 import os
 
-from PyQt6.QtCore import Qt, pyqtSignal
+import numpy as np
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QHBoxLayout, QHeaderView, QListWidget,
@@ -39,13 +49,22 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QSizePolicy, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
+from constants import TRACE_HOLD, TRACE_ON
 from function import resource_path
+from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_3 import SECTION_M3_BOTTOM, SECTION_M3_MID
 from gui.mixins.methods.settings import METHOD3, NAMES_METHODS
 from gui.styles import M1_ROW_H, M2_HDR_H, Style
+from instruments.sg8 import SG8
 
 _M3_TITLE = NAMES_METHODS.get('name_3', 'Метод измерений 3')
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+_M3_TRACE_LIMIT = 1e20    # уровни выше — служебный мусор прибора ('9.91E37')
+_M3_SETTLE_FRAMES = 1     # чистых кадров выждать после перестройки
+_M3_PING_SPAN_HZ = 100_000   # широкий спан поиска первой частоты
+_M3_PING_MAX_TRIES = 8     # попыток пинга на точку (мусор + пик у края)
+_M3_PING_EDGE_FRAC = 0.05  # пик ближе 5% ширины окна к краю — подозрителен
+_M3_FIRST_WAIT_MS = 5000   # пауза первой точки: перестройка + широкий спан
 
 
 class M3RangesTable(QTableWidget):
@@ -138,6 +157,10 @@ class Method3Mixin:
         self.sec_method_3.add_row_layout('', self._m3_build_sounds_row())
 
         self._m3_wire_controls()
+        self._m3_seq_stop = False   # флаг прерывания скана
+        # Ход накопления 'k/K' в спинбоксе количества трасс
+        self._m3_acc_prog = AccProgress(self.sec_method_3.widgets[
+            'm3_traces_count'])
         # Контент секции растягивается, когда секция раскрыта на всю
         # панель (политику секции переключает _m3_section_toggled)
         self.sec_method_3.content_widget.setSizePolicy(
@@ -480,6 +503,8 @@ class Method3Mixin:
         w = self.sec_method_3.widgets
         for key, tip in (
             ('m3_criterion', 'Критерий поиска, dB (линия на графике)'),
+            ('m3_traces_count', 'Количество накапливаемых трасс'),
+            ('m3_trace_mode', 'Правило объединения трасс'),
             ('m3_scan_start', 'Начать сканирование'),
             ('m3_scan_stop', 'Остановить сканирование'),
             ('m3_res_open', 'Загрузить частоты из файла'),
@@ -711,27 +736,32 @@ class Method3Mixin:
     def _m3_res_double_clicked(self, row: int, col: int) -> None:
         """Двойной клик по строке: перестроить анализатор на частоту.
 
-        Вне сканирования (_m3_seq) и прогона измерений (_m3_snd_seq).
+        Приоритет — фактическая частота из UserRole столбца 0 (её пишет
+        скан: в таблице отображается номинал, переход идёт на пик);
+        при отсутствии UserRole — разбор текста (загруженные из файла
+        строки). Вне сканирования (_m3_seq) и прогона (_m3_snd_seq).
         """
         if self._m3_seq is not None or self._m3_snd_seq is not None:
             return
-        freq = self._m3_parse_cell(self._m3_results.item(row, 0))
-        if freq is None:
-            return
-        self._send_cmd(f'set_cf:{freq * 1e6:.0f}')
+        it = self._m3_results.item(row, 0)
+        f = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+        if f is None:
+            f = self._m3_parse_cell(it)
+        if f is not None:
+            self._send_cmd(f'set_cf:{f * 1e6:.0f}')
 
     def _m3_fill_results(self, rows: list[tuple]) -> None:
         """Залить таблицу результатов строками (МГц, несущая, ∆).
 
         Частота — через _m1_fmt_mhz (формат таблицы метода 1);
-        несущая и дельта — компактно, :g.
+        несущая — :.2f и дельта — :g.
         """
         t = self._m3_results
         t.setRowCount(0)
         for r, (f, carr, delta) in enumerate(rows):
             t.insertRow(r)
             for c, txt in enumerate((
-                    self._m1_fmt_mhz(f), f'{carr:g}', f'{delta:g}')):
+                    self._m1_fmt_mhz(f), f'{carr:.2f}', f'{delta:g}')):
                 it = QTableWidgetItem(txt)
                 it.setTextAlignment(_CENTER)
                 it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -873,6 +903,8 @@ class Method3Mixin:
 
     def _m3_res_open_clicked(self) -> None:
         """Открыть файл результатов: три числа в строке через TAB."""
+        if self._m3_seq is not None:
+            return   # во время сканирования таблицу не трогаем
         path, _ = QFileDialog.getOpenFileName(
             self, 'Загрузка результатов', self.work_dir(),
             'Текст с разделителями (*.txt)')
@@ -889,10 +921,13 @@ class Method3Mixin:
         """Сохранить таблицу результатов: три столбца через TAB.
 
         Формат идентичен файлу открытия: частота, несущая, дельта —
-        по одному значению в строке, разделитель '\t'. Частота —
-        полное значение из UserRole (как в таблице), несущая и дельта — :g.
+        по одному значению в строке, разделитель '\t'.'
+        частота — полное значение из UserRole;
+        несущая — с точностью до второго знака; дельта — :g.
         """
         t = self._m3_results
+        if self._m3_seq is not None:
+            return   # во время сканирования таблицу не трогаем
         if t.rowCount() == 0:
             QMessageBox.information(self, 'Сохранение результатов',
                                     'Таблица пуста — сохранять нечего.')
@@ -918,7 +953,12 @@ class Method3Mixin:
                                  else it.text())
                 else:
                     v = self._m3_parse_cell(it)
-                    cells.append(f'{v:g}' if v is not None else '')
+                    if v is None:
+                        cells.append('')
+                    elif c == 1:
+                        cells.append(f'{v:.2f}')   # несущая — 2 знака
+                    else:
+                        cells.append(f'{v:g}')     # дельта — как есть
             lines.append('\t'.join(cells))
         try:
             with open(path, 'w', encoding='utf-8') as f:
@@ -930,6 +970,8 @@ class Method3Mixin:
     def _m3_res_clear_clicked(self) -> None:
         """Очистить таблицу результатов с подтверждением."""
         t = self._m3_results
+        if self._m3_seq is not None:
+            return
         if t.rowCount() == 0:
             return
         if QMessageBox.question(
@@ -940,13 +982,648 @@ class Method3Mixin:
         t.setRowCount(0)
         self._results_refresh()
 
-    # --- Заглушки: подключатся позже ---------------------------------------
+    # --- Скан: автомат на сигналах worker (по образцу метода 1) --------------
+
+    def _m3_scan_ranges(self) -> list[tuple[float, float, float]]:
+        """Заполненные строки таблицы диапазонов: (начало, конец, шаг), МГц."""
+        t = self._m3_ranges
+        out = []
+        for r in range(t.rowCount()):
+            s = self._m3_parse_cell(t.item(r, 0))
+            e = self._m3_parse_cell(t.item(r, 1))
+            st = self._m3_parse_cell(t.item(r, 2))
+            if s is not None and e is not None and st is not None and st > 0:
+                out.append((s, e, st))
+        return out
+
+    def _m3_markers_off(self) -> None:
+        """Выключить оба маркера перед сканом.
+
+        Скан маркерами не пользуется, прежние состояния и позиции не
+        запоминаются: после финиша маркеры остаются выключенными, даже
+        если до старта были включены. Активный маркер гасится последним
+        — штатный обработчик успевает корректно снять его из активных,
+        прежде чем не станет активных вовсе.
+        """
+        order = [n for n in (1, 2) if n != self._marker_active]
+        if self._marker_active is not None:
+            order.append(self._marker_active)
+        for num in order:
+            if self._marker_btns[num].isChecked():
+                self._on_m_btn_clicked(num, False)
 
     def _m3_scan_start_clicked(self) -> None:
-        """Начать сканирование — заглушка."""
+        """Начать сканирование: проверки → автомат на сигналах worker.
+
+        Проверки: анализатор подключён; генератор ВЧ подключён и его
+        выход включён; таблица диапазонов полна, а её частоты внутри
+        10 МГц…8 ГГц (пределы SG8). Затем: включение НЧ-генерации
+        (если сигнал ещё не звучал — исходное
+        состояние запоминается и восстанавливается по завершении),
+        очистка таблицы результатов, выключение маркеров, замок UI и старт.
+        Снимок диапазонов берётся на старте — правки таблицы в ходе
+        скана на текущий прогон не влияют.
+        """
+        if self._m3_seq is not None:
+            return
+        if self._trace_worker is None:
+            QMessageBox.information(
+                self, _M3_TITLE, 'Анализатор не подключён.')
+            return
+        if self._rfgen is None:
+            QMessageBox.information(
+                self, _M3_TITLE, 'Генератор ВЧ не подключён.')
+            return
+        if not self._rfgen_out_on:
+            QMessageBox.information(
+                self, _M3_TITLE, 'Выход генератора ВЧ выключен.')
+            return
+        ranges = self._m3_scan_ranges()
+        if not ranges or len(ranges) != self._m3_ranges.rowCount():
+            QMessageBox.information(
+                self, _M3_TITLE,
+                'Таблица диапазонов пуста или содержит неполные строки.')
+            return
+        for s, e, _st in ranges:
+            if s * 1e6 < SG8.FREQ_MIN_HZ or e * 1e6 > SG8.FREQ_MAX_HZ:
+                QMessageBox.information(
+                    self, _M3_TITLE,
+                    f'Диапазон {self._m1_fmt_mhz(s)}…'
+                    f'{self._m1_fmt_mhz(e)} МГц вне пределов генератора '
+                    f'(10 МГц…8 ГГц).')
+                return
+
+        if not self._m3_confirm(ranges):
+            return
+
+        w = self.sec_method_3.widgets
+
+        # НЧ-генерация: звучавший до скана сигнал не глушим по завершении
+        self._m3_singen_restore = self._singen_playing
+        if not self._singen_playing:
+            # Кнопка «Вкл» — нажимная: состояние ставим программно
+            # (clicked при setChecked не срабатывает), обработчик — явно
+            self.but_sound_on.setChecked(True)
+            self.on_singen_output_changed(True)
+            if not self._singen_playing:
+                self._m3_singen_restore = False
+                return   # сообщение о сбое уже показано обработчиком
+
+        self._m3_results.setRowCount(0)
+        self._m3_markers_off()
+
+        kind_text = w['m3_trace_mode'].currentText()
+        self._acc_entries()[1]['kind'] = None
+        if self._acc_mode(1) != TRACE_ON:
+            self.trc_1_on.setCurrentText(TRACE_ON)
+        if self.trc_1_acc.currentText() != kind_text:
+            self.trc_1_acc.setCurrentText(kind_text)   # синхронизация UI
+        self._acc_reset(1)
+        # До первого пакета кривая не должна показывать старые данные
+        entry = self._acc_entries()[1]
+        if entry['curve'] is not None:
+            entry['curve'].setData([], [])
+        self.trc_1_on.setCurrentText(TRACE_HOLD)
+
+        self._m3_seq_stop = False
+        self._m3_seq = {'ranges': ranges, 'ri': 0,
+                        'freq_mhz': None,    # заданная частота точки, МГц
+                        'f_nom_mhz': None,
+                        'freq_hz': None,
+                        'peak_hz': None,     # центр после поискового пинга
+                        'phase': 'idle', 'watchdog': None,
+                        'n': int(w['m3_traces_count'].value()),
+                        'got': 0,           # счётчик кадров пакета
+                        'freqs': None,      # сетка текущей точки, Гц
+                        'points': 0,
+                        'anlz_hz': None,
+                        'kind': kind_text}
+        seq = self._m3_seq
+        self._m3_seq_lock_ui(True)
+        self._set_analyzer_controls_enabled(False)
+        # Мышь над графиком — под замок: пан/зум посреди скана послали бы
+        # set_cf/set_span поверх перестройки последовательности
+        self.plotWidget.setMouseEnabled(x=False)
+        if getattr(self, 'but_analyzer_conn', None) is not None:
+            self.but_analyzer_conn.setEnabled(False)
+        self._ensure_unpaused()
+
+        self._trace_worker.state_ready.connect(self._m3_on_frame)
+        self._trace_worker.sweeps_done.connect(self._m3_on_sweeps_done)
+        # Первая точка — поиск широким спаном: на высоких частотах
+        # ошибка генератора может вывести сигнал за рабочий спан
+        span0 = self._freq_text_to_hz(self.label_span)
+        if span0 is not None and span0 < _M3_PING_SPAN_HZ:
+            seq['span_restore_hz'] = span0
+            self._send_cmd(f'set_span:{_M3_PING_SPAN_HZ:.0f}')
+        else:
+            seq['span_restore_hz'] = None
+        QTimer.singleShot(0, self._m3_next_frequency)
 
     def _m3_scan_stop_clicked(self) -> None:
-        """Стоп сканирования — заглушка."""
+        """Стоп: прервать скан, выключить НЧ, восстановить настройки."""
+        if self._m3_seq is not None:
+            self._m3_seq_stop = True
+            self._m3_finish()
+
+    def _m3_next_frequency(self) -> None:
+        """Очередная точка: генератор — по номинальной сетке, анализатор —
+        по цепочке фактических пиков.
+
+        Генератор: очередная номинальная частота (предыдущий номинал +
+        шаг диапазона; для первой точки — начало диапазона). Центр
+        анализатора: прошлый ФАКТИЧЕСКИЙ пик + шаг — окно сдвигается
+        на шаг от того места, где сигнал реально стоял, поэтому при
+        дрейфе частоты сигнал не уходит за пределы спана (ТЗ). Для
+        первой точки скана анализатор встаёт на номинал начала.
+        """
+        seq = self._m3_seq
+        if seq is None:
+            return
+        if self._m3_seq_stop:
+            self._m3_finish()
+            return
+        if seq.get('freq_mhz') is None:
+            seq['freq_mhz'] = seq['ranges'][seq['ri']][0]
+        seq['f_nom_mhz'] = seq['freq_mhz']
+        seq['freq_hz'] = seq['freq_mhz'] * 1e6
+        step_hz = seq['ranges'][seq['ri']][2] * 1e6
+        prev_peak = seq.get('peak_hz')   # фактический центр прошлой точки
+        seq['anlz_hz'] = (prev_peak + step_hz) if prev_peak is not None \
+            else seq['freq_hz']
+        seq['peak_hz'] = None
+        seq['ping_tries'] = 0
+        first = seq['points'] == 0
+        seq['phase'] = 'first_wait' if first else 'tune'
+        try:
+            self._rfgen.set_freq_hz(max(SG8.FREQ_MIN_HZ,
+                                        min(SG8.FREQ_MAX_HZ, seq['freq_hz'])))
+        except Exception as e:
+            print(f'[M3] частота генератора: {e}')
+        self._send_cmd(f'set_cf:{seq["anlz_hz"]:.0f}')
+        if first:
+            QTimer.singleShot(_M3_FIRST_WAIT_MS,
+                              lambda: self._m3_first_ping(seq))
+        self._m3_start_watchdog()
+
+    @staticmethod
+    def _m3_center_confirmed(state, target_hz: float) -> bool:
+        """Кадр подтверждает перестройку: центр ≈ target (как в методе 1).
+
+        center приходит из воркера в МГц; при его отсутствии — середина
+        сетки трассы. Допуск — максимум 1 Гц и миллионная доля span.
+        """
+        center = state.center * 1e6 if state.center is not None \
+            else (state.freqs[0] + state.freqs[-1]) / 2
+        span = abs(state.freqs[-1] - state.freqs[0])
+        tol = max(1.0, span * 1e-6)
+        return abs(center - target_hz) <= tol
+
+    def _m3_on_frame(self, state) -> None:
+        """Полные кадры ведут фазы точки (quick-кадры мимо).
+
+        Развёртку ведёт сам автомат: в Single прибор сам не разворачивает,
+        поэтому каждый шаг выдержки — явная развёртка (sweep_batch:1);
+        пассивное ожидание кадров в Single приводило к deadlock: кадр
+        с подтверждённым центром оказывался последним до отправки
+        sweep_batch, и фаза висела до watchdog. Исключение — первая
+        точка до переключения в Single: скан стартует в Continuous,
+        там кадры приходят естественным потоком, без драйва.
+
+        first_wait: фиксированная пауза 5 с (перестройка анализатора
+        и прогрев на широком спане) — кадры автомат не ведут.
+        first_read: поисковый пинг первой точки по широкому спану
+        (Continuous). Кадр с подтверждённым центром и данными в трассе:
+        пик → в центр анализатора, развёртка переводится в Single —
+        и остаётся в нём до конца скана. Мусорный кадр или кадр без
+        данных — ждём следующий из Continuous; лимит _M3_PING_MAX_TRIES
+        попыток, затем стоп.
+        tune: кадр с подтверждённым центром (генератор и анализатор на
+        номинале; неполное подтверждение — повторная развёртка) →
+        выдержка с драйвом. ping_settle: кадр № _M3_SETTLE_FRAMES —
+        поисковый пинг: пик → в центр анализатора. Мусорный кадр или пик
+        у края (_M3_PING_EDGE_FRAC ширины окна) — повторная развёртка;
+        лимит _M3_PING_MAX_TRIES, затем стоп (нет данных) либо пик у края
+        принимается: лучше неидеальный центр, чем остановка скана.
+        acc_tune: подтверждение центра на пике (с драйвом при отказе)
+        → возврат рабочего спана первой точки → выдержка с драйвом.
+        acc_settle: _M3_SETTLE_FRAMES чистых кадров → Трасса 1 из Hold
+        в On (смена текста триггерит сброс буфера накопления), пакет
+        из N развёрток, kind накопления ставится из seq['kind'] явным
+        присваиванием после смены режима — переключение Hold↔On глушит kind,
+        сигнал от trc_1_acc при совпадении текстов не срабатывает,
+        счёт k/Kв спинбоксе. sweep/read: каждый полный
+        кадр — точка в накопление штатной Трассы 1; read добирает
+        последний кадр пакета, точка завершается ровно на N накоплениях.
+        """
+        seq = self._m3_seq
+        if seq is None:
+            return
+        if not state.freqs or not state.levels:
+            return   # quick_state или пустой кадр — для фаз не годится
+        if self._m3_seq_stop:
+            self._m3_finish()
+            return
+        levels = self._m3_clean_levels(state.levels)
+
+        if seq['phase'] == 'first_wait':
+            return   # фиксированная пауза — кадры автомат не ведут
+
+        if seq['phase'] == 'first_read':
+            if not self._m3_center_confirmed(state, seq['anlz_hz']):
+                seq['ping_tries'] = seq.get('ping_tries', 0) + 1
+                if seq['ping_tries'] > _M3_PING_MAX_TRIES:
+                    QMessageBox.warning(
+                        self, _M3_TITLE,
+                        'Анализатор не перестроился на начальную '
+                        'частоту — сканирование остановлено.')
+                    self._m3_finish()
+                    return
+                return   # Continuous сам даст следующий кадр
+            seq['ping_tries'] = 0
+            if not np.isfinite(levels).any():
+                seq['ping_tries'] = seq.get('ping_tries', 0) + 1
+                if seq['ping_tries'] > _M3_PING_MAX_TRIES:
+                    QMessageBox.warning(
+                        self, _M3_TITLE,
+                        'Трасса не содержит данных — '
+                        'сканирование остановлено.')
+                    self._m3_finish()
+                    return
+                return
+            i = int(np.nanargmax(levels))
+            seq['peak_hz'] = float(state.freqs[i])
+            self._send_cmd(f'set_cf:{seq["peak_hz"]:.0f}')
+            self._m3_set_single()
+            seq['phase'] = 'acc_tune'
+            return
+
+        if seq['phase'] == 'tune':
+            if not self._m3_center_confirmed(state, seq['anlz_hz']):
+                self._trace_worker.send_command('sweep_batch:1')
+                return
+            seq['phase'] = 'ping_settle'
+            seq['settle'] = 0
+            self._trace_worker.send_command('sweep_batch:1')
+            return
+
+        if seq['phase'] == 'ping_settle':
+            peak = None
+            if np.isfinite(levels).any():
+                i = int(np.nanargmax(levels))
+                peak = float(state.freqs[i])
+                f0, f1 = state.freqs[0], state.freqs[-1]
+                margin = (f1 - f0) * _M3_PING_EDGE_FRAC
+                good = (f0 + margin) <= peak <= (f1 - margin)
+            else:
+                good = False
+            if not good:
+                seq['ping_tries'] = seq.get('ping_tries', 0) + 1
+                if seq['ping_tries'] > _M3_PING_MAX_TRIES:
+                    if peak is None:
+                        QMessageBox.warning(
+                            self, _M3_TITLE,
+                            'Трасса не содержит данных — '
+                            'сканирование остановлено.')
+                        self._m3_finish()
+                        return
+                    # Пик так и остался у края — принимаем его: лучше
+                    # неидеальный центр, чем остановка скана
+                else:
+                    self._trace_worker.send_command('sweep_batch:1')
+                    return
+            seq['peak_hz'] = peak
+            self._send_cmd(f'set_cf:{seq["peak_hz"]:.0f}')
+            seq['phase'] = 'acc_tune'
+            return
+
+        if seq['phase'] == 'acc_tune':
+            if not self._m3_center_confirmed(state, seq['peak_hz']):
+                self._trace_worker.send_command('sweep_batch:1')
+                return
+            # Первый центрированный пик: широкий спан отработал —
+            # вернуть рабочий; центр остаётся на пике
+            restore = seq.pop('span_restore_hz', None)
+            if restore is not None:
+                self._send_cmd(f'set_span:{restore:.0f}')
+            seq['phase'] = 'acc_settle'
+            seq['settle'] = 0
+            seq['ping_tries'] = 0   # счёт пинга не должен добивать выдержку
+            self._trace_worker.send_command('sweep_batch:1')
+            return
+
+        if seq['phase'] == 'acc_settle':
+            if not np.isfinite(levels).any():
+                seq['ping_tries'] = seq.get('ping_tries', 0) + 1
+                if seq['ping_tries'] > _M3_PING_MAX_TRIES:
+                    QMessageBox.warning(
+                        self, _M3_TITLE,
+                        'Трасса не содержит данных — '
+                        'сканирование остановлено.')
+                    self._m3_finish()
+                    return
+                self._trace_worker.send_command('sweep_batch:1')
+                return
+            seq['ping_tries'] = 0
+            seq['settle'] += 1
+            if seq['settle'] < _M3_SETTLE_FRAMES:
+                self._trace_worker.send_command('sweep_batch:1')
+                return
+            # Выдержка окончена: Трасса 1 из Hold — в On (смена текста
+            # триггерит сброс буфера), пакет из ровно N развёрток;
+            # счёт кадров ведёт автомат (seq['got'])
+            if self._acc_mode(1) != TRACE_ON:
+                self.trc_1_on.setCurrentText(TRACE_ON)
+            else:
+                self._acc_reset(1)
+            # kind — ПОСЛЕ смены режима: переключение Hold↔On сбрасывает
+            # буфер и глушит kind; явная установка последней строкой
+            # гарантирует вид накопления независимо от поведения
+            # обработчиков смены режима и от текста в trc_1_acc
+            self._acc_entries()[1]['kind'] = seq['kind']
+            self._m3_acc_prog.start(seq['n'])
+            seq['got'] = 0
+            seq['freqs'] = state.freqs
+            seq['phase'] = 'sweep'
+            self._trace_worker.send_command(f'sweep_batch:{seq["n"]}')
+            return
+
+        if seq['phase'] == 'sweep':
+            seq['freqs'] = state.freqs
+            seq['got'] += 1
+            self._m3_acc_prog.step()
+            if seq['got'] >= seq['n']:
+                self._m3_point_finish(seq)
+            return
+
+        if seq['phase'] == 'read':
+            if seq['got'] < seq['n']:
+                seq['freqs'] = state.freqs
+                seq['got'] += 1
+                self._m3_acc_prog.step()
+                if seq['got'] < seq['n']:
+                    return
+            self._m3_point_finish(seq)
+
+    def _m3_first_ping(self, seq) -> None:
+        """Первая точка: пауза истекла — развёртка для поискового пинга.
+
+        seq передаётся замыканием: если за паузу скан остановили и
+        запустили заново, старый таймер увидит чужой seq и уйдёт мимо.
+        """
+        if seq is None or seq is not self._m3_seq:
+            return
+        seq['phase'] = 'first_read'
+
+    def _m3_on_sweeps_done(self) -> None:
+        """Пакет развёрток отработал: накопление → чтение.
+
+        Фазы ping_sweep/ping_read упразднены: поисковый пинг — это
+        кадр № _M3_SETTLE_FRAMES ping_settle, отдельного пакета для него
+        больше нет.
+        """
+        seq = self._m3_seq
+        if seq is None:
+            return
+        if seq['phase'] == 'sweep':
+            seq['phase'] = 'read'
+
+    def _m3_start_watchdog(self) -> None:
+        """Таймер сбоя на всю точку: перестройка + пинг + N накоплений."""
+        seq = self._m3_seq
+        old = seq.get('watchdog')
+        if old is not None:
+            old.stop()
+            old.deleteLater()
+        sec = self._m3_sweeptime_sec() or 0.1
+        extra = _M3_FIRST_WAIT_MS if seq['points'] == 0 else 0
+        timeout_ms = max(10_000, int((seq['n'] + 3) * sec * 1000 * 3)
+                         + 5_000 + extra)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(timeout_ms)
+        timer.timeout.connect(self._m3_watchdog_fired)
+        seq['watchdog'] = timer
+        timer.start()
+
+    def _m3_sweeptime_sec(self) -> float | None:
+        """Время развёртки из метки ('10 мс', '1.5 с') в секундах."""
+        mult = {'с': 1.0, 'мс': 1e-3, 'мкс': 1e-6, 'нс': 1e-9}
+        parts = self.label_sweeptime.text().strip().split()
+        if len(parts) != 2 or parts[1] not in mult:
+            return None
+        try:
+            val = float(parts[0].replace(',', '.'))
+        except ValueError:
+            return None
+        return val * mult[parts[1]]
+
+    def _m3_watchdog_fired(self) -> None:
+        seq = self._m3_seq
+        if seq is None:
+            return
+        parts = [f'Фаза: {seq["phase"]}']
+        if seq.get('anlz_hz') is not None:
+            parts.append(
+                f'цель ЦА: {self._m1_fmt_mhz(seq["anlz_hz"] / 1e6)} МГц')
+        if seq.get('freq_hz') is not None:
+            parts.append(
+                f'генератор: {self._m1_fmt_mhz(seq["freq_hz"] / 1e6)} МГц')
+        if seq.get('peak_hz') is not None:
+            parts.append(
+                f'пик пинга: {self._m1_fmt_mhz(seq["peak_hz"] / 1e6)} МГц')
+        QMessageBox.warning(
+            self, _M3_TITLE,
+            'Сканирование не завершилось (таймаут).\n'
+            + ', '.join(parts) + '.')
+        self._m3_finish()
+
+    def _m3_point_finish(self, seq: dict) -> None:
+        """Точка готова: пик по буферу Трассы 1, строка, следующая F.
+
+        Порядок строгий: фаза → 'next' (барьер от повторного входа
+        попутных кадров пакета), чтение пика из накопления Трассы 1,
+        и только затем накопление замораживается (Hold — смена текста
+        триггерит сброс буфера). Если буфер пуст — NaN-заглушка: строка
+        всё равно пишется с нулевым уровнем, скан не встаёт.
+        """
+        seq['phase'] = 'next'
+        entry = self._acc_entries()[1]
+        tr = entry['arr'] if entry['arr'] is not None \
+            else np.full(len(seq['freqs']), np.nan)
+
+        if np.isfinite(tr).any():
+            i = int(np.nanargmax(tr))
+            carr = float(tr[i])
+        else:
+            # Сигнал заведомо выше шума; страховка, чтобы скан не встал
+            i = int(np.argmax(np.nan_to_num(tr, nan=-np.inf)))
+            carr = 0.0
+        f_peak_hz = float(seq['freqs'][i])
+        seq['points'] += 1
+
+        # TODO: рассчитать максимальную дельту
+
+        self._m3_append_result_row(seq['f_nom_mhz'], carr, f_peak_hz / 1e6)
+
+        # TODO: построить вокруг каждой линии маркера вертикальную
+        # полупрозрачную область шириной от Fмаркера - 1.6*rbw
+        # до Fмаркера + 1.6*rbw.
+
+        # Пакет отработал — заморозить накопление: кадры между точками
+        # и на перестройках в трассу не попадают (кривая остаётся
+        # на экране до первого пакета следующей точки)
+        if self._acc_mode(1) != TRACE_HOLD:
+            self.trc_1_on.setCurrentText(TRACE_HOLD)
+
+        start, end, step = seq['ranges'][seq['ri']]
+        # Следующая номинальная частота — от НОМИНАЛА текущей точки,
+        # а не от фактического пика: генератор идёт по сетке
+        # «начало + k×шаг», дробные пики не должны его уводить
+        nxt = seq['f_nom_mhz'] + step
+        if nxt > end + 1e-9:
+            seq['ri'] += 1
+            if seq['ri'] >= len(seq['ranges']):
+                self._m3_finish(done=True)
+                return
+            nxt = seq['ranges'][seq['ri']][0]
+        seq['freq_mhz'] = nxt
+        QTimer.singleShot(0, self._m3_next_frequency)
+
+    def _m3_append_result_row(self, f_nom_mhz: float, carr: float,
+                              f_actual_mhz: float) -> None:
+        """Добавить строку результатов:
+        номинал, уровень по объединённой трассе (kind из seq['kind']).
+
+        UserRole столбца 0 — фактическая частота пика (МГц): двойной
+        клик по строке уводит анализатор на фактическую частоту.
+        После добавления — пересчёт видимости и перерисовка графика.
+        """
+        t = self._m3_results
+        r = t.rowCount()
+        t.insertRow(r)
+        for c, txt in enumerate((self._m1_fmt_mhz(f_nom_mhz),
+                                 f'{carr:.2f}', '0')):
+            it = QTableWidgetItem(txt)
+            it.setTextAlignment(_CENTER)
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if c == 0:
+                it.setData(Qt.ItemDataRole.UserRole, f_actual_mhz)
+            t.setItem(r, c, it)
+        self._m3_apply_filter()
+        self._results_refresh()
+
+    def _m3_finish(self, done: bool = False) -> None:
+        """Завершение скана (край диапазонов, «Стоп» или таймаут): зачистка.
+
+        Отключаются сигналы worker, снимается замок UI, развёртка
+        безусловно возвращается в Continuous (если стоп пришёл ещё до
+        первого пинга, Single не включался — повторная команда безвредна),
+        НЧ-генерация выключается — но только если скан включил её сам;
+        звучавший до скана сигнал не трогается. Трасса 1 остаётся в Hold
+        с кривой последней точки на экране. Маркеры не возвращаются:
+        скан их выключил на старте и не запоминал — после финиша они
+        остаются выключенными даже если до старта были включены.
+        """
+        seq, self._m3_seq = self._m3_seq, None
+        self._m3_seq_stop = False
+        if seq is None:
+            return
+        wd = seq.get('watchdog')
+        if wd is not None:
+            wd.stop()
+            wd.deleteLater()
+        worker = self._trace_worker
+        if worker is not None:
+            for sig, slot in ((worker.sweeps_done, self._m3_on_sweeps_done),
+                              (worker.state_ready, self._m3_on_frame)):
+                try:
+                    sig.disconnect(slot)
+                except TypeError:
+                    pass
+        self._m3_seq_lock_ui(False)
+        self._m3_acc_prog.finish()
+        self._set_analyzer_controls_enabled(True)
+
+        # Трасса 1 — заморозить: после скана накопление не продолжается,
+        # кривая остаётся на экране (рабочая трасса скана)
+        if self._acc_mode(1) != TRACE_HOLD:
+            self.trc_1_on.setCurrentText(TRACE_HOLD)
+
+        self.plotWidget.setMouseEnabled(x=True)
+        if getattr(self, 'but_analyzer_conn', None) is not None:
+            self.but_analyzer_conn.setEnabled(True)
+
+        # Развёртка — всегда Continuous,
+        # без возврата трасса остаётся замёршей на последнем кадре
+        self._send_cmd('sweep_mode:cont')
+        self._set_checked(self.radio_count, True)
+        self._set_checked(self.radio_single, False)
+        self._update_sweep_init()
+
+        # Широкий спан первой точки не успел вернуться — вернуть
+        restore = seq.get('span_restore_hz')
+        if restore is not None:
+            self._send_cmd(f'set_span:{restore:.0f}')
+
+        # НЧ-генерация: выключить только то, что включил скан
+        if not getattr(self, '_m3_singen_restore', False) \
+                and self._singen_playing:
+            self.but_sound_on.setChecked(False)
+            self.on_singen_output_changed(False)
+        self._m3_singen_restore = False
+
+        self._results_refresh()
+        if done:
+            QMessageBox.information(
+                self, _M3_TITLE,
+                f'Сканирование завершено: обработано точек — '
+                f'{seq["points"]}.')
+
+    def _m3_seq_lock_ui(self, locked: bool) -> None:
+        """Замок секции на время скана: таблица результатов и настройки.
+
+        Секция маркеров глушится целиком (_set_markers_locked) —
+        маркеры на время скана выключены (_m3_markers_off), включать
+        их посреди скана нельзя: автомат на них не рассчитан.
+        Программные _move_marker_to замок не проверяют — их вызовов
+        в скане больше нет.
+        Комбобоксы Трассы 1 тоже под замком: она — рабочая трасса
+        скана, пользовательская смена режима (Off) или типа накопления
+        посреди точки уронила бы сбор данных. Программные setCurrentText
+        от автомата не блокируются — setEnabled на сигналы не влияет.
+        """
+        w = self.sec_method_3.widgets
+        for key in ('m3_scan_start', 'm3_res_open', 'm3_res_save',
+                    'm3_res_clear', 'm3_to_meas', 'm3_criterion',
+                    'm3_traces_count', 'm3_trace_mode',
+                    'm3_filter_criterion', 'm3_merge_wide'):
+            w[key].setEnabled(not locked)
+        for combo in (getattr(self, 'trc_1_on', None),
+                      getattr(self, 'trc_1_acc', None)):
+            if combo is not None:
+                combo.setEnabled(not locked)
+        # Отключение приборов посреди скана убило бы генерацию —
+        # кнопки отключения генераторов ВЧ и НЧ под замком
+        for btn in (getattr(self, 'but_rfgen_conn', None),
+                    getattr(self, 'but_singen_conn', None)):
+            if btn is not None:
+                btn.setEnabled(not locked)
+        self._set_markers_locked(locked)
+
+    def _m3_clean_levels(self, levels) -> np.ndarray:
+        """Уровни кадра: служебные значения прибора → NaN.
+
+        FSVA в момент перестройки отдаёт в трассе значения вида
+        9.91E37 («данных нет») — они перебивали и поиск пика (мусорная
+        точка у края обзора уводила маркер 2 на границу окна), и
+        максимум накопления (в таблицу попадало 9.0e36). Всё, что выше
+        _M3_TRACE_LIMIT по модулю, бракуется: реальные уровни не бывают
+        больше сотен дБм/В.
+        """
+        arr = np.asarray(levels, dtype=float)
+        return np.where(np.isfinite(arr) & (np.abs(arr) < _M3_TRACE_LIMIT),
+                        arr, np.nan)
 
     def _m3_to_meas_clicked(self) -> None:
         """«В измерения»: частота выделенной строки результатов —
@@ -1204,3 +1881,36 @@ class Method3Mixin:
         else:
             self._m3_active_carrier = None
         self._m3_fill_sounds_table(self._m3_active_carrier)
+
+    def _m3_confirm(self, ranges) -> bool:
+        """Подтверждение и сводка настроек сканирования (как в методе 1)."""
+        w = self.sec_method_3.widgets
+        span_hz = self._freq_text_to_hz(self.label_span)
+        span_str = self._format_freq(span_hz) if span_hz is not None else '—'
+        text = (
+            f'Начальная частота:\t{self._m1_fmt_mhz(ranges[0][0])} МГц\n'
+            f'Конечная частота:\t{self._m1_fmt_mhz(ranges[-1][1])} МГц\n'
+            f'RBW:\t{self._rbw_str or "—"}\n'
+            f'Span:\t{span_str}\n'
+            f'Рабочая папка:\t{self.work_dir()}\n'
+            f'Режим накопления:\t{w["m3_trace_mode"].currentText() or "—"}\n'
+            f'Количество накоплений:\t{int(w["m3_traces_count"].value())}\n'
+            f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
+            f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
+            f'Калибровка:\t{self.transducer.currentText().strip() or "—"}\n'
+            '\n\nПриступить?')
+        return QMessageBox.question(
+            self, _M3_TITLE, text) is QMessageBox.StandardButton.Yes
+
+    def _m3_set_single(self) -> None:
+        """Перевести развёртку в Single — перед накоплением первой точки.
+
+        Единой командой: иначе INIT;*OPC? в Continuous возвращается
+        мгновенно и синхронизации нет (как в методе 1). С этого места
+        и до конца скана прибор остаётся в Single — фазы tune/acc_tune
+        опираются на явные sweep_batch.
+        """
+        self._send_cmd('sweep_mode:single')
+        self._set_checked(self.radio_single, True)
+        self._set_checked(self.radio_count, False)
+        self._update_sweep_init()

@@ -11,6 +11,7 @@ SECTION_M3_MID и SECTION_M3_BOTTOM. SECTION_M3_BOTTOM — заголовок
 миксином целиком (кастомная компоновка).
 """
 
+from constants import TRACE_ACC
 from gui.styles import Style
 
 SECTION_M3 = [
@@ -44,18 +45,55 @@ SECTION_M3_MID = [
         'type': 'hbox',
         'items': [
             {
+                'type': 'label',
+                'text': 'Накопление:',
+                'span': 1,
+            },
+            {
+                'type': 'combo',
+                'key': 'm3_trace_mode',
+                'items': list(TRACE_ACC)[:4],
+                'style': Style.COMBO_BOX,
+                'span': 1,
+            },
+            {
+                'type': 'label',
+                'text': 'Количество:',
+                'align': 'right',
+                'span': 1,
+            },
+            {
+                'label': 'Трасс:',
+                'type': 'double',
+                'key': 'm3_traces_count',
+                'decimals': 0,
+                'min': 1,
+                'max': 20,
+                'value': 5,
+                'style': Style.SPIN_BOX,
+                'span': 1,
+            },
+        ],
+    },
+    {
+        'label': None,
+        'type': 'hbox',
+        'items': [
+            {
                 'type': 'button',
                 'key': 'm3_scan_start',
                 'text': 'Начать сканирование',
                 'style': Style.H_20,
-                'stretch': 1
+                # 'stretch': 1
+                'span': 2,
             },
             {
                 'type': 'button',
                 'key': 'm3_scan_stop',
                 'text': 'Стоп',
                 'style': Style.H_20,
-                'stretch': 1
+                # 'stretch': 1
+                'span': 2,
             },
         ],
     },
