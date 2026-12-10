@@ -41,6 +41,10 @@ class SingenMixin:
         self.radio_src_jack = w['radio_src_jack']
         self.radio_src_ext = w['radio_src_ext']
         self.tb_freq_sin = w['tb_freq_sin']
+        if getattr(self, '_m3_sin_wire_pending', False):
+            self._m3_sin_wire_pending = False
+            self.tb_freq_sin.valueChanged.connect(
+                self._m3_update_sin_regions)
         self.tb_lvl_sound = w['tb_lvl_sound']
         self.combo_form_sound = w['combo_form_sound']
         self.but_sound_on = w['but_sound_on']

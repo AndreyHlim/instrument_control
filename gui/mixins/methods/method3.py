@@ -41,6 +41,7 @@ import math
 import os
 
 import numpy as np
+import pyqtgraph as pg
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
@@ -49,7 +50,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QSizePolicy, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
-from constants import TRACE_HOLD, TRACE_ON
+from constants import ADD_TRACE_MODE, TRACE_HOLD, TRACE_ON
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_3 import SECTION_M3_BOTTOM, SECTION_M3_MID
@@ -136,6 +137,9 @@ class Method3Mixin:
         self._m3_active_carrier: float | None = None
         self._m3_sounds: list[float] = []     # шаблон строк (частоты звуков)
         self._m3_check_busy = False   # повторный вход в проверку полноты
+        # Полосы «Линии» на основном графике: создаём лениво при первом
+        # показе — до сборки графика addItem роняет
+        self._m3_sin_regions: list = []
 
         self._m3_ranges = M3RangesTable(0, 3)
         self._setup_m3_ranges()
@@ -503,6 +507,7 @@ class Method3Mixin:
         w = self.sec_method_3.widgets
         for key, tip in (
             ('m3_criterion', 'Критерий поиска, dB (линия на графике)'),
+            ('check_line_sin', 'Показать полосы боковых частот на графике'),
             ('m3_traces_count', 'Количество накапливаемых трасс'),
             ('m3_trace_mode', 'Правило объединения трасс'),
             ('m3_scan_start', 'Начать сканирование'),
@@ -530,6 +535,16 @@ class Method3Mixin:
         # Диапазоны и звуки — при первом раскрытии секции
         self.sec_method_3.header_button.toggled.connect(
             self._m3_section_toggled)
+        # Полосы «Линии»: чекбокс и звуковая частота управляют видимостью.
+        # tb_freq_sin создаётся в initialization_form_elements_singen,
+        # который идёт ПОСЛЕ settings_panels — на этот момент его ещё
+        # нет: привязку откладываем (флаг _m3_sin_wire_pending)
+        w['check_line_sin'].toggled.connect(self._m3_update_sin_regions)
+        tb = getattr(self, 'tb_freq_sin', None)
+        if tb is not None:
+            tb.valueChanged.connect(self._m3_update_sin_regions)
+        else:
+            self._m3_sin_wire_pending = True
 
     def _m3_section_toggled(self, checked: bool) -> None:
         if checked:
@@ -1053,10 +1068,26 @@ class Method3Mixin:
                     f'(10 МГц…8 ГГц).')
                 return
 
+        w = self.sec_method_3.widgets
+
+        # Вид накопления: резолв ДО включения НЧ и очистки таблицы —
+        # при браке (или отмене в подтверждении) ничего не меняем
+        kind_text = w['m3_trace_mode'].currentText()
+        kind_code = ADD_TRACE_MODE.get(kind_text)
+        if kind_code is None:
+            QMessageBox.warning(
+                self, _M3_TITLE,
+                f'Неизвестный режим накопления «{kind_text}» — '
+                'сканирование не запущено.')
+            return
+
         if not self._m3_confirm(ranges):
             return
 
-        w = self.sec_method_3.widgets
+        # Полосы «Линии» включаются на время скана: setChecked(True)
+        # триггерит _m3_update_sin_regions — во время скана полосы
+        # сразу начнут следовать за пиком накопленной трассы
+        w['check_line_sin'].setChecked(True)
 
         # НЧ-генерация: звучавший до скана сигнал не глушим по завершении
         self._m3_singen_restore = self._singen_playing
@@ -1072,12 +1103,9 @@ class Method3Mixin:
         self._m3_results.setRowCount(0)
         self._m3_markers_off()
 
-        kind_text = w['m3_trace_mode'].currentText()
         self._acc_entries()[1]['kind'] = None
         if self._acc_mode(1) != TRACE_ON:
             self.trc_1_on.setCurrentText(TRACE_ON)
-        if self.trc_1_acc.currentText() != kind_text:
-            self.trc_1_acc.setCurrentText(kind_text)   # синхронизация UI
         self._acc_reset(1)
         # До первого пакета кривая не должна показывать старые данные
         entry = self._acc_entries()[1]
@@ -1097,7 +1125,7 @@ class Method3Mixin:
                         'freqs': None,      # сетка текущей точки, Гц
                         'points': 0,
                         'anlz_hz': None,
-                        'kind': kind_text}
+                        'kind': kind_code}    # КОД ('max'/'min'/...), не текст
         seq = self._m3_seq
         self._m3_seq_lock_ui(True)
         self._set_analyzer_controls_enabled(False)
@@ -1107,6 +1135,14 @@ class Method3Mixin:
         if getattr(self, 'but_analyzer_conn', None) is not None:
             self.but_analyzer_conn.setEnabled(False)
         self._ensure_unpaused()
+
+        # Синхронизация комбобокса Трассы 1: текст метода 3 может
+        # отличаться от текстов trc_1_acc — ищем элемент с тем же КОДОМ
+        for i in range(self.trc_1_acc.count()):
+            if ADD_TRACE_MODE.get(self.trc_1_acc.itemText(i)) == kind_code:
+                if self.trc_1_acc.currentText() != self.trc_1_acc.itemText(i):
+                    self.trc_1_acc.setCurrentText(self.trc_1_acc.itemText(i))
+                break
 
         self._trace_worker.state_ready.connect(self._m3_on_frame)
         self._trace_worker.sweeps_done.connect(self._m3_on_sweeps_done)
@@ -1914,3 +1950,62 @@ class Method3Mixin:
         self._set_checked(self.radio_single, True)
         self._set_checked(self.radio_count, False)
         self._update_sweep_init()
+
+    def _m3_update_sin_regions(self) -> None:
+        """Полосы «Линии»: два вертикальных зелёных прямоугольника вокруг
+        Fцентр ± tb_freq_sin, полуширина 2 × RBW (по ТЗ).
+
+        CF берётся как центр видимого окна (кэш _current_x_min/max,
+        совпадает с меткой CF), RBW — из кэша _rbw_hz (Гц). Нехватка
+        данных (галочка снята, окно не приходило, RBW ещё не опрошен)
+        — полосы скрыты. Полосы шире окна прибора обрезаются ViewBox
+        молча — pyqtgraph делает это сам.
+        """
+        if not self.sec_method_3.widgets['check_line_sin'].isChecked():
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        if not self._m3_sin_regions:
+            # Ленивое создание: до сборки графика addItem роняет
+            brush = pg.mkBrush(0, 200, 0, 60)   # полупрозрачный зелёный
+            for _ in range(2):
+                reg = pg.LinearRegionItem(
+                    orientation='vertical', movable=False,
+                    brush=brush, hoverBrush=brush)
+                self.plotWidget.addItem(reg)
+                self._m3_sin_regions.append(reg)
+
+        # Центр полос: во время скана — пик накопленной трассы 1,
+        # вне скана — центр видимого окна (как раньше)
+        cf_hz = None
+        if self._current_x_min is not None and self._current_x_max is not None:
+            cf_hz = (self._current_x_min + self._current_x_max) / 2
+        rbw_hz = getattr(self, '_rbw_hz', None)
+
+        tb = getattr(self, 'tb_freq_sin', None)
+        if tb is None:
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        fs_hz = tb.value()   # спинбокс НЧ-генерации — в Гц
+
+        center_hz = cf_hz
+        if self._m3_seq is not None:
+            entry = self._acc_entries()[1]
+            arr = entry.get('arr')
+            freqs = self._m3_seq.get('freqs')
+            if arr is not None and freqs is not None:
+                clean = self._m3_clean_levels(arr)
+                if np.isfinite(clean).any():
+                    center_hz = float(
+                        freqs[int(np.nanargmax(clean))])
+        if center_hz is None or rbw_hz is None:
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        half = 2 * rbw_hz
+        bands = ((center_hz - fs_hz - half, center_hz - fs_hz + half),
+                 (center_hz + fs_hz - half, center_hz + fs_hz + half))
+        for reg, (lo, hi) in zip(self._m3_sin_regions, bands):
+            reg.setRegion((lo, hi))
+            reg.show()

@@ -35,6 +35,11 @@ SECTION_M3 = [
                 'style': Style.SPIN_BOX,
                 'stretch': 1,
             },
+            {
+                'type': 'checkbox',
+                'key': 'check_line_sin',
+                'text': 'Линии',
+            },
         ],
     },
 ]

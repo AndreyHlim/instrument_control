@@ -207,8 +207,9 @@ class AccTracesMixin:
             acc_kind = ADD_TRACE_MODE.get(
                 combo.currentText()) if combo is not None else None
             if entry.get('kind') is not None:
-                # Явный вид накопления (метод 1, S/N): комбобокс трассы
-                # не содержит текстов TRACE_ACC — вид берётся отсюда
+                # Явный вид накопления (метод 1, метод 3): комбобокс
+                # трассы может не содержать таких текстов — вид берётся
+                # отсюда; там уже КОД ('max'/'min'/...), не текст
                 acc_kind = entry['kind']
             if acc_kind is None:
                 continue
@@ -216,16 +217,22 @@ class AccTracesMixin:
             if mode == TRACE_ON:
                 if acc_kind == 'writ' or entry['arr'] is None \
                         or len(entry['arr']) != len(levels):
-                    # Clear Write: буфер переписывается каждым кадром
+                    # Clear Write (и первый кадр любого вида): буфер
+                    # переписывается целиком
                     entry['arr'] = levels.copy()
                     entry['count'] = 1
                 elif acc_kind == 'max':
                     np.maximum(entry['arr'], levels, out=entry['arr'])
                 elif acc_kind == 'min':
                     np.minimum(entry['arr'], levels, out=entry['arr'])
-                else:
+                elif acc_kind == 'aver':
                     entry['count'] += 1
                     entry['arr'] += (levels - entry['arr']) / entry['count']
+                else:
+                    # Неизвестный вид — кадр не копим: молчаливый else
+                    # раньше ловил сюда всё подряд и маскировался
+                    # под усреднение
+                    continue
 
                 entry['freqs'] = state.freqs   # сетка этого буфера
                 entry['det'] = self._main_trace_det

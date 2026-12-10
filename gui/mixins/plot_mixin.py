@@ -502,6 +502,9 @@ class PlotMixin:
                 # обновляем при любой смене диапазона
                 self._update_info_labels(x_min, x_max)
 
+                if hasattr(self, '_m3_sin_regions'):
+                    self._m3_update_sin_regions()
+
                 # Подписи по Y: строго каждые 10 дБ
                 axis_left = self.plotWidget.getAxis('left')
                 axis_left.setTickSpacing(major=10, minor=10)
@@ -569,6 +572,8 @@ class PlotMixin:
             self._current_x_min is not None
             and self._current_x_max is not None
         ):
+            if hasattr(self, '_m3_sin_regions'):
+                self._m3_update_sin_regions()
             self._update_info_labels(self._current_x_min, self._current_x_max)
 
         # Ошибки индикации дисплея (None = кадр без опроса ошибок)
@@ -596,6 +601,9 @@ class PlotMixin:
         # Накопительные трассы (AccTracesMixin)
         if hasattr(self, '_acc_traces'):
             self._update_acc_traces(state)
+        # Полосы «Линии» во время скана едут за пиком трассы
+        if self._m3_seq is not None and hasattr(self, '_m3_sin_regions'):
+            self._m3_update_sin_regions()
 
         # Автопоиск пика для включённых маркеров
         if hasattr(self, '_marker_entries'):
