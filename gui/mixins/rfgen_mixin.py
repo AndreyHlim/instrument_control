@@ -26,6 +26,9 @@ class RfGenMixin:
         self.combo_port_rfgen = self.sec_instr.widgets['combo_port_rfgen']
         self.combo_baud_rfgen = self.sec_instr.widgets['combo_baud_rfgen']
         self.but_rfgen_conn = self.sec_instr.widgets['but_rfgen_conn']
+        self.btn_com_refresh = self.sec_instr.widgets['btn_com_refresh']
+        self.btn_com_refresh.setToolTip('Обновить список COM-портов')
+        self.btn_com_refresh.clicked.connect(self._refresh_com_ports)
 
         self._rfgen: SG8 | None = None
         self._rfgen_out_on = False
@@ -59,6 +62,7 @@ class RfGenMixin:
             self.but_rfgen_conn.setText(' Отключиться ')
             self.combo_port_rfgen.setEnabled(False)
             self.combo_baud_rfgen.setEnabled(False)
+            self.btn_com_refresh.setEnabled(False)
             self.rf_freq.setEnabled(True)
             self.rf_level.setEnabled(True)
             self.but_rfgen_out.setEnabled(True)
@@ -66,6 +70,7 @@ class RfGenMixin:
             self.but_rfgen_conn.setText('Подключиться')
             self.combo_port_rfgen.setEnabled(True)
             self.combo_baud_rfgen.setEnabled(True)
+            self.btn_com_refresh.setEnabled(True)
             self.rf_freq.setEnabled(False)
             self.rf_level.setEnabled(False)
             self.but_rfgen_out.setEnabled(False)

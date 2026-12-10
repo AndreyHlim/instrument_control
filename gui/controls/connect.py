@@ -10,7 +10,7 @@ SECTION_INSTR = [
                 "type": "text_box",
                 "key": "tb_ip_analyzer",
                 "text": '10.255.0.100',
-                "stretch": 1,
+                "stretch": 2,
                 "style": Style.TEXT_BOX,
             },
             {
@@ -37,7 +37,7 @@ SECTION_INSTR = [
                 "type": "text_box",
                 "key": "tb_ip_singen",
                 "text": '10.255.0.236',
-                "stretch": 1,
+                "stretch": 2,
                 "style": Style.TEXT_BOX,
             },
             {
@@ -64,7 +64,7 @@ SECTION_INSTR = [
                 "type": "combo",
                 "key": "combo_port_rfgen",
                 "items": [],
-                "stretch": 2,
+                "stretch": 1,
                 "style": Style.COMBO_BOX,
             },
             {
@@ -82,6 +82,12 @@ SECTION_INSTR = [
                 "text": 'Подключиться',
                 "stretch": 1,
                 "style": Style.H_20,
+            },
+            {
+                'type': 'button',
+                'key': 'btn_com_refresh',
+                "icon": "gui/icons/refresh.png",
+                "style": Style.BUT_SQUARE,
             },
         ]
     },
