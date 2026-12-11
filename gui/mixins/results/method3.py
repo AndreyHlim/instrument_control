@@ -1,26 +1,15 @@
-"""Рендер графика результатов «Метода измерений 3».
+"""Миксин: секция «Метод измерений 3» — графики.
 
-Линия критерия — горизонтальный красный пунктир на уровне спинбокса
-«Критерий». При активной секции метода 3 линия видна всегда; шкала Y
-подстраивается: если критерий выше данных, верх шкалы поднимается
-с запасом 5 единиц над критерием (критерий 30 → шкала до 35).
-
-Кривая поиска — по таблице результатов сканирования: X — частота
-(МГц, столбец 0), Y — ∆ (столбец 2); строки с пустым ∆ пропускаются.
-Цвет — цвет основной трассы, без маркеров-символов. Ось X — от
-минимальной до максимальной частоты таблицы, без запаса; вертикали
-сетки — «21 линия (20 промежутков)» по диапазону оси (не по строкам таблицы).
-
-Клик по полотну выделяет ближайшую по частоте строку таблицы;
-выделенная строка отмечается вертикальной линией, над верхней
-кромкой полотна — надпись с частотой, несущей и дельтой строки.
-
-Подразумевается, что окно смешивает ResultsMixin и Method3Mixin.
-Вызывается через диспетчер ResultsMixin (RES_RENDERERS).
+Полосы «Линии»: два вертикальных зелёных прямоугольника вокруг
+Fцентр ± tb_freq_sin с полушириной 2×RBW — создаются лениво при
+первом показе. Во время скана центр полос следует за пиком
+накопленной трассы 1, вне скана — центр видимого окна. Вторая
+кривая — уровень несущей со сдвигом вверх (зазор 10 дБ до кривой ∆).
 """
 
 import math
 
+import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import Qt
 
@@ -28,10 +17,114 @@ from gui.styles import Style
 
 
 class Method3ResultsMixin:
-    """Рендер графика результатов «Метода измерений 3»."""
+    """Миксин: секция «Метод измерений 3» — графики."""
+
+    def _m3_criterion_changed(self, *_args) -> None:
+        """Спинбокс критерия: перерисовать график и применить фильтр."""
+        self._results_refresh()
+        self._m3_apply_filter()
+
+    def _m3_res_freqs(self) -> list[float]:
+        """Частоты (МГц) из столбца 0 таблицы результатов сканирования."""
+        t = self._m3_results
+        out = []
+        for r in range(t.rowCount()):
+            v = self._m3_parse_cell(t.item(r, 0))
+            if v is not None:
+                out.append(v)
+        return out
+
+    def _m3_update_sin_regions(self) -> None:
+        """Полосы «Линии»: два вертикальных зелёных прямоугольника вокруг
+        Fцентр ± tb_freq_sin, полуширина 2 × RBW (по ТЗ).
+
+        CF берётся как центр видимого окна (кэш _current_x_min/max,
+        совпадает с меткой CF), RBW — из кэша _rbw_hz (Гц). Нехватка
+        данных (галочка снята, окно не приходило, RBW ещё не опрошен)
+        — полосы скрыты. Полосы шире окна прибора обрезаются ViewBox
+        молча — pyqtgraph делает это сам.
+        """
+        if not self.sec_method_3.widgets['check_line_sin'].isChecked():
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        if not self._m3_sin_regions:
+            # Ленивое создание: до сборки графика addItem роняет
+            brush = pg.mkBrush(0, 200, 0, 60)   # полупрозрачный зелёный
+            for _ in range(2):
+                reg = pg.LinearRegionItem(
+                    orientation='vertical', movable=False,
+                    brush=brush, hoverBrush=brush)
+                self.plotWidget.addItem(reg)
+                self._m3_sin_regions.append(reg)
+
+        # Центр полос: во время скана — пик накопленной трассы 1,
+        # вне скана — центр видимого окна (как раньше)
+        cf_hz = None
+        if self._current_x_min is not None and self._current_x_max is not None:
+            cf_hz = (self._current_x_min + self._current_x_max) / 2
+        rbw_hz = getattr(self, '_rbw_hz', None)
+
+        tb = getattr(self, 'tb_freq_sin', None)
+        if tb is None:
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        fs_hz = tb.value()   # спинбокс НЧ-генерации — в Гц
+
+        center_hz = cf_hz
+        if self._m3_seq is not None:
+            entry = self._acc_entries()[1]
+            arr = entry.get('arr')
+            freqs = self._m3_seq.get('freqs')
+            if arr is not None and freqs is not None:
+                clean = self._m3_clean_levels(arr)
+                if np.isfinite(clean).any():
+                    center_hz = float(
+                        freqs[int(np.nanargmax(clean))])
+        if center_hz is None or rbw_hz is None:
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
+        half = 2 * rbw_hz
+        bands = ((center_hz - fs_hz - half, center_hz - fs_hz + half),
+                 (center_hz + fs_hz - half, center_hz + fs_hz + half))
+        for reg, (lo, hi) in zip(self._m3_sin_regions, bands):
+            reg.setRegion((lo, hi))
+            reg.show()
+
+    def _m3_carrier_points(self) -> tuple[list[float], list[float]] | None:
+        """Точки второй кривой: уровень несущей со сдвигом вверх.
+
+        Сдвиг — константа: offset = 10 − min(cᵢ − Δᵢ), yᵢ = cᵢ + offset.
+        По построению минимальный зазор между кривой несущей и кривой ∆
+        равен ровно 10 дБ (в ближайшей точке), в остальных — больше.
+        Форма кривой несущей сохраняется, значения таблицы не меняются.
+
+        X — частоты столбца 0 (те же, что у кривой ∆). Строка участвует
+        только при трёх числовых ячейках: частота, несущая, ∆. Офсет
+        пересчитывается на каждый вызов — во время скана кривая «дышит»
+        по вертикали (согласовано). Пустая таблица — None.
+        """
+        t = self._m3_results
+        freqs, deltas, carrs = [], [], []
+        for r in range(t.rowCount()):
+            f = self._m3_parse_cell(t.item(r, 0))
+            c = self._m3_parse_cell(t.item(r, 1))
+            d = self._m3_parse_cell(t.item(r, 2))
+            if f is None or c is None or d is None:
+                continue
+            freqs.append(f)
+            deltas.append(d)
+            carrs.append(c)
+        if not freqs:
+            return None
+        offset = 10.0 - min(c - d for c, d in zip(carrs, deltas))
+        return freqs, [c + offset for c in carrs]
 
     def _m3_res_items(self) -> list:
-        """Элементы метода 3: линия критерия, кривая, линия выделения.
+        """Элементы метода 3: линия критерия, кривая ∆, линия выделения,
+        кривая несущей.
 
         Ленивое создание с регистрацией в кэше: _results_reset
         удаляет зарегистрированные элементы и чистит кэш — при
@@ -58,7 +151,12 @@ class Method3ResultsMixin:
             pen=pg.mkPen(Style.MAIN_TRACE_COLOR, width=0.5))
         sel_line.setVisible(False)
         self.results_plot.addItem(sel_line)
-        items = [crit, curve, sel_line]
+        # Кривая несущей: тот же стиль, что у кривой ∆, цвет — трассы 1
+        carr_curve = self.results_plot.plot(
+            [], [], pen=pg.mkPen(Style.ACC_TRACE_COLOR_1, width=0.5),
+            antialias=False)
+        carr_curve.setSymbol(None)
+        items = [crit, curve, sel_line, carr_curve]
         self._res_render_items[3] = items
 
         self._m3_res_ensure_label()
@@ -229,8 +327,10 @@ class Method3ResultsMixin:
         выше данных — с запасом 5 единиц над критерием (критерий 30
         при шкале 20 → шкала 35). Нижняя — ближайшее кратное 5 ниже
         данных (или 0 при пустой таблице).
+        вторая кривая — уровни несущей (столбец 1) с константным сдвигом вверх:
+        минимальный зазор до кривой ∆ — ровно 10 дБ
         """
-        crit, curve, _sel_line = self._m3_res_items()
+        crit, curve, _sel_line, carr_curve = self._m3_res_items()
         t = getattr(self, '_m3_results', None)
         crit_val = float(self.m3_criterion.value()) \
             if getattr(self, 'm3_criterion', None) is not None else 0.0
@@ -248,7 +348,7 @@ class Method3ResultsMixin:
                 if d is not None:
                     xs.append(f)
                     ys.append(d)
-
+        carr = self._m3_carrier_points()
         # Шкала Y: существующий масштаб не сжимаем — при уменьшении
         # критерия и уходе данных вниз шкала остаётся прежней.
         # Расширяем только если что-то (данные или линия критерия)
@@ -259,6 +359,8 @@ class Method3ResultsMixin:
             ymax = self._ceil5(max(ys))
         else:
             ymin, ymax = 0.0, crit_val + 5
+        if carr is not None:
+            ymax = max(ymax, self._ceil5(max(carr[1])))
         if prev_min is not None:
             ymin = min(ymin, prev_min)
         if prev_max is not None:
@@ -273,6 +375,11 @@ class Method3ResultsMixin:
 
         # Кривая поиска: X — частоты, Y — дельты
         curve.setData(xs, ys)
+        # Кривая несущей: уровни из столбца 1, поднятые над кривой ∆
+        if carr is not None:
+            carr_curve.setData(carr[0], carr[1])
+        else:
+            carr_curve.setData([], [])
 
         vb = self.results_plot.getPlotItem().getViewBox()
         if freqs:
