@@ -326,7 +326,7 @@ class Method3GuiMixin:
         редактирование по двойному клику во всех столбцах."""
         t = self._m3_sounds_table
         t.setHorizontalHeaderLabels(list(METHOD3.get(
-            'header_table_result', ['Частота, МГц', '', ''])))
+            'header_table_result', ['1', '2', '3'])))
         t.setStyleSheet(Style.TABLE_BOX + '\n' + Style.TEXT_BOX)
         t.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows)
@@ -365,21 +365,22 @@ class Method3GuiMixin:
         btns = QHBoxLayout()
         btns.setContentsMargins(0, 0, 0, 0)
         btns.setSpacing(3)
-        for icon, tip, slot in (
+        for icon, tip, slot, name in (
             ('gui/icons/open_file.png', 'Открыть список частот',
-             self._m3_snd_open_clicked),
+             self._m3_snd_open_clicked, '_m3_snd_btn_open'),
             ('gui/icons/save_file.png', 'Сохранить список частот',
-             self._m3_snd_save_clicked),
+             self._m3_snd_save_clicked, '_m3_snd_btn_save'),
             ('gui/icons/clear.png', 'Очистить список частот',
-             self._m3_snd_clear_clicked),
+             self._m3_snd_clear_clicked, '_m3_snd_btn_clear'),
             ('gui/icons/play.png', 'Запуск измерения по списку',
-             self._m3_snd_play_clicked),
+             self._m3_snd_play_clicked, '_m3_snd_btn_play'),
         ):
             b = QPushButton()
             b.setStyleSheet(Style.BUT_SQUARE)
             b.setIcon(QIcon(resource_path(icon)))
             b.setToolTip(tip)
             b.clicked.connect(slot)
+            setattr(self, name, b)
             btns.addWidget(b)
         lv.addLayout(btns)
         self._m3_sounds_list = M3SoundsList()
@@ -861,13 +862,3 @@ class Method3GuiMixin:
             return
         t.setRowCount(0)
         self._results_refresh()
-
-    # --- Критерий и график --------------------------------------------------
-
-    # --- Результаты сканирования: файлы -----------------------------------
-
-    # --- Скан: автомат на сигналах worker (по образцу метода 1) --------------
-
-    # --- Список частот (кнопки над списком) ---------------------------------
-
-    # --- Таблица звуков ------------------------------------------------------
