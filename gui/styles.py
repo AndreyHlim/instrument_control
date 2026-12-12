@@ -59,7 +59,7 @@ _COLORS_DARK = {
     'select_bg': '#2f5d9e',         # приглушённый синий: на тёмном яркий
                                     # #3399ff слепит и «дешевит»
     'border': '#555555',            # рамки секций — светлее контролов
-    'header_color': '#d8d8d8',      # заголовки секций: светлый текст
+    'header_color': "#c47c4c",      # заголовки секций: светлый текст
     'header_bg': '#313a44',         # тёмный вариант вашего #e8eef5
                                     # (тот же холодный синеватый тон)
     'header_hover_bg': '#3c4650',   # хайлайт заметен, но спокоен
@@ -189,7 +189,7 @@ def _make_arrow_svg(name: str, d: str, w: int, h: int) -> str:
     """Нарисовать шеврон в SVG с цветом заголовков и вернуть путь к файлу."""
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
-        f'<path d="{d}" stroke="{HEADER_COLOR}" stroke-width="0.5" '
+        f'<path d="{d}" stroke="{C["plot_label_color"]}" stroke-width="0.5" '
         'fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
         '</svg>'
     )
@@ -614,7 +614,7 @@ class Style(StrEnum):
     TABLE_BOX_HDR_DARK = (
         "QHeaderView::section {"
         f"background-color: {HEADER_BG};"
-        f"color: {HEADER_COLOR};"
+        f"color: {PLOT_LABEL_COLOR};"
         f"border: 1px solid {BORDER_CTRL_COLOR};"
         "border-radius: 0px;"
         "padding: 0px 2px;"
