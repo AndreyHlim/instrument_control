@@ -155,6 +155,7 @@ class Method3ScanMixin:
                 return   # сообщение о сбое уже показано обработчиком
 
         self._m3_markers_off()
+        self._results_expand()
 
         self._acc_entries()[1]['kind'] = None
         if self._acc_mode(1) != TRACE_ON:
