@@ -114,11 +114,21 @@ class RfGenMixin:
             self._rfgen = None
             return
         # Живая проверка прибора: порт может открыться и на чужом
-        # устройстве; *IDN? — единственный запрос, блокирующий GUI
+        # устройстве (USB-переходник, другой прибор); *IDN? — единственный
+        # запрос, блокирующий GUI. Нет ответа — подключение отменяется:
+        # «что-то неизвестное» не должно жить под видом генератора
         idn = self._rfgen.idn()
         if not idn:
-            print('[RFGEN] *IDN? не получен — порт открыт, ответа нет')
+            self._rfgen.close()
+            self._rfgen = None
+            QMessageBox.critical(
+                self, 'Генератор ВЧ',
+                f'Порт {port} ({baud} бод) открыт, но прибор не ответил '
+                'на запрос *IDN?.\nЭто не генератор SG8 — проверьте '
+                'выбранный COM-порт.')
+            return
         self._set_rfgen_conn_state(True)
+        self.sec_rfgen._toggle(True)
 
     def on_rfgen_freq_changed(self, hz: float) -> None:
         """Подтверждённая частота: кламп в 10 МГц…8 ГГц и команда."""

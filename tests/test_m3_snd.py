@@ -11,14 +11,15 @@ sweeps_done на каждый пакет. Спектр синтезируетс�
 проверяются уровни, порядок фаз и записи.
 """
 import time
+
 import numpy as np
 import pytest
-from PyQt6.QtCore import Qt, QObject, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QComboBox, QListWidget,
-                             QMessageBox, QPushButton, QTableWidget)
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (QApplication, QComboBox, QListWidget, QMessageBox,
+                             QPushButton, QTableWidget)
 
-from constants import TRACE_HOLD, TRACE_OFF, TRACE_ON
 import gui.mixins.methods.method3_meas as m3m
+from constants import TRACE_HOLD, TRACE_OFF, TRACE_ON
 from gui.mixins.methods.method3_meas import Method3MeasMixin
 
 # «Физика» имитатора анализатора

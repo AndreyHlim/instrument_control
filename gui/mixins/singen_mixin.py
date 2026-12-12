@@ -103,6 +103,14 @@ class SingenMixin:
         self.tb_ip_singen.setEnabled(False)
         if not self._singen_playing:
             self.radio_src_ext.setEnabled(True)
+            # Успех подключения: раскрыть секцию генератора НЧ и сразу
+            # выбрать внешний источник. setChecked(True) снимет jack —
+            # toggled(False) от radio_src_jack вызовет
+            # on_singen_src_changed(False): _singen_src='ext' и лимиты
+            # (4 В, форма) применятся штатным путём, вручную их дёргать
+            # не нужно
+            self.sec_singen._toggle(True)
+            self.radio_src_ext.setChecked(True)
 
     # --- Выбор источника --------------------------------------------------
 
