@@ -1,10 +1,20 @@
 import sys
+import traceback
 
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
                              QPushButton, QVBoxLayout)
 
 from function import resource_path
+
+
+def _log_excepthook(etype, value, tb):
+    with open('crash.log', 'a', encoding='utf-8') as f:
+        f.write(traceback.format_exception(etype, value, tb)[-1] + '\n')
+    sys.__excepthook__(etype, value, tb)
+
+
+sys.excepthook = _log_excepthook
 
 
 class _ThemeDialog(QDialog):
