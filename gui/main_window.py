@@ -28,6 +28,7 @@ from gui.mixins.rfgen_mixin import RfGenMixin
 from gui.mixins.signals_mixin import SignalsMixin
 from gui.mixins.singen_mixin import SingenMixin
 from gui.mixins.state_mixin import StateMixin
+from gui.mixins.trig_mixin import TrigMixin
 from gui.mixins.waterfall_mixin import WaterfallMixin
 from gui.mixins.workdir_mixin import WorkDirMixin
 from gui.styles import CTRL_ENABLE_TEXT, WINDOW_BG, Style, light_theme
@@ -126,7 +127,7 @@ class MainWindow(
     QMainWindow, PanelsMixin, WaterfallMixin, ResultsMixin, PlotMixin,
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
     ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
-    RfGenMixin, Method1ResultsMixin, Method2ResultsMixin,
+    TrigMixin, RfGenMixin, Method1ResultsMixin, Method2ResultsMixin,
     Method2Mixin, Method1Mixin, Method3GuiMixin, Method3ScanMixin,
     Method3MeasMixin, Method3ResultsMixin,
 ):
@@ -142,6 +143,7 @@ class MainWindow(
         self.initialization_form_elements_connect()
         self.initialization_form_elements_fsva()
         self.initialization_form_elements_singen()
+        self.initialization_form_elements_trigger()
         self.initialization_form_elements_rfgen()
         self.signal_connection()
 

@@ -12,6 +12,7 @@ from gui.controls.methods.method_2 import SECTION_M2
 from gui.controls.methods.method_3 import SECTION_M3
 from gui.controls.rfgen import SECTION_RFGEN
 from gui.controls.singen import SECTION_SINGEN
+from gui.controls.trig import SECTION_TRIG
 from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
 
@@ -67,6 +68,10 @@ class PanelsMixin:
         self.sec_singen.add_inputs(SECTION_SINGEN)
         self.sec_singen._toggle(False)
 
+        self.sec_trig = CollapsibleSection("Акустический триггер")
+        self.sec_trig.add_inputs(SECTION_TRIG)
+        self.sec_trig._toggle(False)
+
         self.sec_ampl = CollapsibleSection("Амплитуда")
         self.sec_ampl.add_inputs(FSVA.SECTION_AMP)
         self.sec_ampl._toggle(False)
@@ -92,7 +97,7 @@ class PanelsMixin:
         self.sec_mrk._toggle(False)
 
         for sec in (self.sec_instr, self.sec_rfgen, self.sec_singen,
-                    self.sec_ampl, self.sec_freq, self.sec_rbw,
+                    self.sec_trig, self.sec_ampl, self.sec_freq, self.sec_rbw,
                     self.sec_sweep, self.sec_traces, self.sec_mrk):
             lay.addWidget(sec)
 
