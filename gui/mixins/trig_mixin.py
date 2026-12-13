@@ -30,6 +30,9 @@ class TrigMixin:
         self.tb_trig_thr = w['tb_trig_thr']
         self.but_trig_check = w['but_trig_check']
         self.check_acoustic_trig = w['check_acoustic_trig']
+        self._trig_cal = None          # смещение: SPL = dBFS + смещение
+        self.but_trig_cal = w['but_trig_cal']
+        self.but_trig_cal.clicked.connect(self.on_trig_calibrate)
 
         # Индикатор уровня + строка состояния в одном ряду: полоса и
         # метка живут в hbox, а он уже идёт как содержимое строки
@@ -72,16 +75,39 @@ class TrigMixin:
         self._trig.set_frequency(value)
 
     def on_trig_thr_changed(self, value: float) -> None:
-        """Порог срабатывания; порог затихания — на 6 дБ ниже (штатно)."""
+        """Порог из спинбокса (единицы отображения) — в dBFS детектора."""
+        if self._trig_cal is not None:
+            value -= self._trig_cal   # SPL → dBFS
         self._trig.set_thresholds(value)
+
+    # --- Единицы: dBFS → SPL после калибровки ------------------------------
+
+    def _trig_db_display(self, db: float) -> tuple[float, str]:
+        """Показание в единицах отображения: (значение, подпись единиц).
+
+        Без калибровки — dBFS как есть; с калибровкой — SPL.
+        """
+        if self._trig_cal is None:
+            return db, 'dBFS'
+        return db + self._trig_cal, 'дБ SPL'
 
     # --- Индикация уровня ---------------------------------------------------
 
     def _trig_level_tick(self) -> None:
         """100 мс: уровень в полосу, состояние в строку, окно проверки."""
         db = self._trig.last_db
+        seq = getattr(self, '_m3_snd_seq', None)
+        if seq is not None and getattr(self, '_m3_snd_trig', False):
+            if seq['phase'] in ('sweep_off', 'sweep_on'):
+                state = 'накопление' if seq.get('trig_on') else 'жду сигнал'
+                self.lbl_trig_status.setText(f'микрофон: {state}')
+            else:
+                self.lbl_trig_status.setText('микрофон: подготовка')
         if self._trig_check_deadline is not None:
             self._trig_check_max = max(self._trig_check_max, db)
+            if getattr(self, '_trig_cal_mode', False):
+                self._trig_check_sum += db
+                self._trig_check_n += 1
             if time.monotonic() >= self._trig_check_deadline:
                 self._trig_check_report()
                 return
@@ -89,10 +115,12 @@ class TrigMixin:
             self.bar_trig_level.setValue(0)
             self.lbl_trig_status.setText('микрофон: нет потока')
             return
-        # Шкала полосы: −80…0 dBFS → 0…100
+        disp, unit = self._trig_db_display(db)
+        # Шкала полосы: −80…+14 dBFS → 0…100 (окно видно и в SPL)
         self.bar_trig_level.setValue(max(0, min(100, int(
-            round((db + 80.0) / 80.0 * 100.0)))))
-        self.lbl_trig_status.setText(f'микрофон: ок · {db:.0f} dBFS')
+            round((db + 80.0) / 94.0 * 100.0)))))
+        self.lbl_trig_status.setText(
+            f'микрофон: ок. {disp:.0f} {unit}')
 
     # --- Кнопка «Проверить» --------------------------------------------------
 
@@ -117,25 +145,69 @@ class TrigMixin:
         self.but_trig_check.setEnabled(False)
         self._trig_check_deadline = time.monotonic() + 3.0
 
+    # --- Кнопка «Калибровка» -----------------------------------------------
+
+    def on_trig_calibrate(self) -> None:
+        """Трёхсекундное усреднение уровня бина → смещение в SPL.
+
+        Работает на текущей триггерной частоте: смещение честно только
+        для неё. Повторная калибровка перезаписывает смещение — так
+        же правится ошибка. Порог пересобирается: спинбокс остался в
+        прежних единицах, а детектору нужен dBFS с новым смещением.
+        """
+        if not self._trig.alive:
+            QMessageBox.warning(
+                self, 'Акустический триггер',
+                'Поток микрофона не запущен — калибровка невозможна.')
+            return
+        if self._trig_check_deadline is not None:
+            return
+        self._trig_cal_mode = True   # окно «Проверить» работает на нас
+        self._trig_check_max = -200.0
+        self._trig_check_sum = 0.0
+        self._trig_check_n = 0
+        self.but_trig_cal.setEnabled(False)
+        self._trig_check_deadline = time.monotonic() + 3.0
+
     def _trig_check_report(self) -> None:
         self._trig_check_deadline = None
         self.but_trig_check.setEnabled(True)
+        if getattr(self, '_trig_cal_mode', False):
+            self._trig_cal_mode = False
+            self.but_trig_cal.setEnabled(True)
+            n = max(1, self._trig_check_n)
+            mean = self._trig_check_sum / n
+            self._trig_cal = 94.0 - mean
+            self.on_trig_thr_changed(self.tb_trig_thr.value())
+            QMessageBox.information(
+                self, 'Акустический триггер',
+                f'Калибровка выполнена: средний уровень {mean:.1f} dBFS\n'
+                f'принят за 94 дБ SPL.\n'
+                f'Смещение: {self._trig_cal:+.1f} дБ.\n\n'
+                'Показания секции теперь в дБ SPL (на этой частоте).\n'
+                'Если сменится усиление микрофона (ползунок Windows) —\n'
+                'перекалибруйте.')
+            return
         mx = self._trig_check_max
-        thr = self._trig.on_thr_dbfs
+        disp, unit = self._trig_db_display(mx)
+        thr_disp, _ = self._trig_db_display(self._trig.on_thr_dbfs)
         fired = self._trig.events > self._trig_check_events
         if fired:
-            txt = ('Тон слышен уверенно: триггер сработал.\n'
-                   f'Уровень до {mx:.0f} dBFS при пороге {thr:.0f}.')
-        elif mx >= thr:
+            txt = (f'Тон слышен уверенно: триггер сработал.\n'
+                   f'Уровень до {disp:.0f} {unit} при пороге '
+                   f'{thr_disp:.0f}.')
+        elif mx >= self._trig.on_thr_dbfs:
             txt = ('Тон слышен громко, но короче 0,5 с — детектор не '
                    'сосчитал длительность.\nУдлините сигнал.')
-        elif mx >= thr - 12:
-            txt = (f'Тон слышен слабо ({mx:.0f} dBFS при пороге '
-                   f'{thr:.0f}).\nПриблизьте источник или снизьте порог.')
+        elif mx >= self._trig.on_thr_dbfs - 12:
+            txt = (f'Тон слышен слабо ({disp:.0f} {unit} при пороге '
+                   f'{thr_disp:.0f}).\nПриблизьте источник или снизьте '
+                   'порог.')
         elif mx > -60:
-            txt = (f'На частоте триггера мало энергии ({mx:.0f} dBFS).\n'
-                   'Микрофон, похоже, жив — проверьте частоту источника.')
+            txt = (f'На частоте триггера мало энергии ({disp:.0f} '
+                   f'{unit}).\nМикрофон, похоже, жив — проверьте '
+                   'частоту источника.')
         else:
-            txt = (f'Сигнала нет ({mx:.0f} dBFS).\nМикрофон молчит: '
+            txt = (f'Сигнала нет ({disp:.0f} {unit}).\nМикрофон молчит: '
                    'проверьте устройство ввода и включён ли источник.')
         QMessageBox.information(self, 'Акустический триггер', txt)

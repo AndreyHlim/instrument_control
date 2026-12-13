@@ -15,7 +15,6 @@ from gui.styles import Style
 SECTION_TRIG = [
     {
         'type': 'grid',
-        'label': None,
         'rows': [
             [
                 {
@@ -41,7 +40,7 @@ SECTION_TRIG = [
                     'text': 'Порог',
                     'style': Style.LBL_ROW,
                     'align': 'right',
-                    'span': 1,
+                    'span': 2,
                 },
                 {
                     'type': 'double',
@@ -59,7 +58,7 @@ SECTION_TRIG = [
                     'key': 'but_trig_check',
                     'text': 'Проверить',
                     'style': Style.H_20,
-                    'span': 2,
+                    'span': 3,
                 },
             ],
             [
@@ -67,9 +66,16 @@ SECTION_TRIG = [
                     'type': 'checkbox',
                     'key': 'check_acoustic_trig',
                     'text': 'Ждать внешний акустический сигнал',
-                    'span': 9,
+                    'span': 8,
+                },
+                {
+                    'type': 'button',
+                    'key': 'but_trig_cal',
+                    'text': 'Калибровка',
+                    'style': Style.H_20,
+                    'span': 3,
                 },
             ],
         ],
-    },
+    }
 ]

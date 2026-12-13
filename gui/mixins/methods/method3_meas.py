@@ -237,6 +237,24 @@ class Method3MeasMixin:
                                     'Не удалось определить RBW анализатора.')
             return
 
+        # Триггер-режим: микрофон жив и триггерная частота не совпадает
+        # ни с одной звуковой таблицы — иначе собственный тон триггернёт
+        # прогон (когерентность на совпадающей частоте проходит)
+        trig = getattr(self, '_trig', None)
+        self._m3_snd_trig = (trig is not None and trig.alive
+                             and self.check_acoustic_trig.isChecked())
+        if self._m3_snd_trig:
+            ftrig = trig.freq_hz
+            clash = [f'{f:g} Гц' for f in self._m3_sounds
+                     if abs(f - ftrig) < 10]
+            if clash:
+                QMessageBox.warning(
+                    self, _M3_TITLE,
+                    f'Триггерная частота {ftrig:g} Гц совпадает со '
+                    f'звуковой ({", ".join(clash)}).\n'
+                    'Смените триггерную частоту — прогон отменён.')
+                return
+
         ans = QMessageBox.question(
             self, _M3_TITLE,
             f'Измерить {len(self._m3_carriers)} носителей '
@@ -279,6 +297,7 @@ class Method3MeasMixin:
                           for t in (1, 2)},
             'acc_kind': ADD_TRACE_MODE.get(
                 self.combo_trace_acc.currentText().strip()),
+            'first': True,   # первая фаза 'off' ждёт стартового сигнала
         }
         self._m3_snd_seq = seq
         self._send_cmd('trace_acc_set:Clear Write')
@@ -297,6 +316,8 @@ class Method3MeasMixin:
 
         self._trace_worker.state_ready.connect(self._m3_snd_on_frame)
         self._trace_worker.sweeps_done.connect(self._m3_snd_on_sweeps_done)
+        if self._m3_snd_trig:
+            trig.trigger_fired.connect(self._m3_snd_on_trigger)
         self._ensure_unpaused()
         self._m3_snd_lock_ui(True)
         self._m3_snd_carrier(0)
@@ -418,6 +439,19 @@ class Method3MeasMixin:
         if seq.get('acc_kind') is not None:
             self._acc_entries()[trc]['kind'] = seq['acc_kind']
         self._m3_acc_prog.start(_M3_SND_FRAMES)
+        if getattr(self, '_m3_snd_trig', False):
+            # Триггер-режим: развёртки идут потоком batch:1, фазу
+            # завершает внешний сигнал (см. _m3_snd_on_trigger).
+            # 'off' первой строки: накопление начнётся по стартовому
+            # сигналу (trig_on=False); 'on' и последующие 'off' —
+            # накопление идёт с мгновения старта фазы
+            seq['trig_end'] = False
+            if phase == 'off':
+                seq['trig_on'] = not seq.pop('first', False)
+            else:
+                seq['trig_on'] = True
+            seq['packet_id'] = self._m3_snd_batch(1)
+            return
         seq['packet_id'] = self._m3_snd_batch(_M3_SND_FRAMES)
 
     def _m3_snd_set_trace(self, t: int, mode: str) -> None:
@@ -455,10 +489,48 @@ class Method3MeasMixin:
         if seq.get('packet_id') is None or seq['seen'] != seq['packet_id']:
             return   # done служебного или предыдущего пакета — мимо
         seq['packet_id'] = None   # потреблён — повторный done не сработает
+        if getattr(self, '_m3_snd_trig', False):
+            if seq['phase'] == 'sweep_off':
+                if seq.get('trig_end'):
+                    seq['phase'] = 'read_off'
+                else:
+                    seq['packet_id'] = self._m3_snd_batch(1)
+            elif seq['phase'] == 'sweep_on':
+                if seq.get('trig_end'):
+                    seq['phase'] = 'read_on'
+                else:
+                    seq['packet_id'] = self._m3_snd_batch(1)
+            return
         if seq['phase'] == 'sweep_off':
             seq['phase'] = 'read_off'
         elif seq['phase'] == 'sweep_on':
             seq['phase'] = 'read_on'
+
+    def _m3_snd_on_trigger(self) -> None:
+        """Внешний акустический сигнал — границы фаз триггер-режима.
+
+        Детектор слушает всегда, автомат принимает сигнал только в фазах
+        накопления: остальные фазы (ping, span_wait, паузы) сигнал мимо.
+        Первый сигнал прогона стартует накопление 'off' (сброс буфера:
+        до него копился мусор периода ожидания); каждый следующий
+        заканчивает текущую фазу — доигрывает последняя развёртка, её
+        done переводит фазу в чтение, дальше цепочка идёт сама.
+        """
+        seq = self._m3_snd_seq
+        if seq is None or not getattr(self, '_m3_snd_trig', False):
+            return
+        if seq['phase'] not in ('sweep_off', 'sweep_on'):
+            return
+        seq['stamp'] = time.monotonic()
+        if not seq.get('trig_on'):
+            # Стартовый сигнал: буфер чист, накопление начато
+            seq['trig_on'] = True
+            self._acc_clear(2 if seq['phase'] == 'sweep_off' else 1)
+            return
+        if not seq.get('trig_end'):
+            # Конечный сигнал: больше развёрток не посылаем — их
+            # доигранный done уведёт фазу в чтение
+            seq['trig_end'] = True
 
     def _m3_snd_set_single(self) -> None:
         """Развёртка в Single — один раз на прогон, перед первой пачкой.
@@ -721,6 +793,14 @@ class Method3MeasMixin:
                     sig.disconnect(slot)
                 except TypeError:
                     pass   # не был подключён — не страшно
+        if getattr(self, '_m3_snd_trig', False):
+            trig = getattr(self, '_trig', None)
+            if trig is not None:
+                try:
+                    trig.trigger_fired.disconnect(self._m3_snd_on_trigger)
+                except TypeError:
+                    pass
+        self._m3_snd_trig = False
         wd = seq.get('wd')
         if wd is not None:
             wd.stop()
@@ -794,6 +874,11 @@ class Method3MeasMixin:
         self._m3_snd_btn_play.setToolTip(
             'Остановить прогон измерений' if locked
             else 'Запуск измерения по списку')
+        for name in ('tb_trig_freq', 'tb_trig_thr', 'but_trig_check',
+                     'check_acoustic_trig'):
+            w = getattr(self, name, None)
+            if w is not None:
+                w.setEnabled(not locked)
 
     def _m3_snd_audio_freq(self, hz: float) -> None:
         """Частота звука — в поле tb_freq_sin: сигнал поля ведёт
