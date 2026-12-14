@@ -10,29 +10,29 @@
 import math
 import os
 import time
+import json
+from datetime import datetime
 
+from pyqtgraph.exporters import ImageExporter
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
                              QTableWidgetItem)
 
-from constants import (ADD_TRACE_MODE, TRACE_ACC, TRACE_HOLD, TRACE_OFF,
-                       TRACE_ON)
+from constants import TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
 from function import resource_path
 from gui.mixins.methods.method3 import _M3_TITLE
+from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 # --- автомат измерений по списку -------------------------------------------
 
-_M3_SND_FRAMES = 10         # накоплений на пакет (развитки прибора)
-_M3_SND_CF_WAIT_MS = 1500   # выдержка после перестройки пары приборов
-_M3_SND_AUD_WAIT_MS = 400   # выдержка после смены спана
-_M3_SND_AUD_ON_WAIT_MS = 1200  # выдержка после ВКЛЮЧЕНИЯ звука: открытие
-# звукового потока и вывод тона на устройство идут дольше команды —
-# первый кадр пакета не должен ловить разгон тона
+_M3_SND_SWEEPS = 10         # развёрток на пакет: усреднение ведёт прибор
+_M3_SND_AUD_ON_WAIT_MS = 1200  # выдержка после ВКЛЮЧЕНИЯ звука
 _M3_SND_STALL_MS = 5000     # watchdog: кадры не приходят дольше — стоп
 _M3_SND_CORE_FRAC = 0.30
+_M3_SND_SETTLE_MS = 500  # выдержка после set_cf перед контрольной развёрткой
 
 
 class Method3MeasMixin:
@@ -199,14 +199,16 @@ class Method3MeasMixin:
 
         Повторный клик по кнопке останавливает прогон. Для каждого
         носителя: анализатор — на фактическую частоту (UserRole+1, при
-        отсутствии — номинал), поисковый пинг ставит пик несущей в центр;
-        генератор ВЧ — на номинал через штатный обработчик rf_freq.
-        Далее по каждой строке таблицы звуков: спан анализатора — 5·F,
-        частота звука — в tb_freq_sin (герцы). Сначала пакет Трассы 2
-        (звук выключен): среднее ядра полосы 4·RBW на отстройке ±F —
+        отсутствии — номинал; для частот из файла ещё и спан 100 кГц
+        с запасом), поисковый пинг ставит пик несущей в центр; генератор
+        ВЧ — на номинал через штатный обработчик rf_freq. Далее по каждой
+        строке таблицы звуков: спан анализатора — 5·F, частота звука —
+        в tb_freq_sin (герцы), повторная центровка по пику. Сначала
+        пакет Трассы 2 (звук выключен): среднее ядра полосы 4·RBW —
         в третий столбец; затем пакет Трассы 1 (звук включён): максимум
-        ядра той же полосы — во второй. Накопление и отрисовку ведут
-        штатные буферы трасс (как в методах 1 и 2), прибор — Clear Write.
+        ядра той же полосы — во второй. Усреднение ведёт прибор
+        («Средний» на измеряемой трассе), кадры фаз — только по явным
+        развёрткам sweep_batch.
         """
         if self._m3_snd_seq is not None:
             self._m3_snd_stop_clicked()
@@ -223,11 +225,15 @@ class Method3MeasMixin:
             QMessageBox.information(self, _M3_TITLE,
                                     'Таблица звуков пуста.')
             return
-        if getattr(self, '_rfgen', None) is None or not self._rfgen_out_on:
+        if getattr(self, '_rfgen', None) is None:
             QMessageBox.information(
                 self, _M3_TITLE,
-                'Подключите генератор ВЧ и включите его RF-выход.')
+                'Подключите генератор ВЧ — и повторите запуск.')
             return
+        if not getattr(self, '_rfgen_out_on', False):
+            # Шаг 0 ТЗ: генерация включается автоматически — важно
+            # только, чтобы генератор был подключён
+            self.on_rfgen_output_changed(True)
 
         # RBW: полоса 4·RBW и ядро 30 % считаются по ней — тот же
         # источник, что у _m3_point_delta скана
@@ -280,6 +286,9 @@ class Method3MeasMixin:
             sec.widgets['check_line_sin'].setChecked(True)
 
         self._m3_snd_span_restore = self._freq_text_to_hz(self.label_span)
+        self._m3_snd_mainvis_restore = \
+            getattr(self, 'chk_main_visible', None) is not None \
+            and self.chk_main_visible.isChecked()
 
         self._results_expand()
 
@@ -290,14 +299,15 @@ class Method3MeasMixin:
             'bf': None,
             'stamp': time.monotonic(),
             'rbw_hz': rbw_hz,
-            'single': False,    # Single включается перед первым пакетом
-            # Режимы трасс на время прогона — прогону, вернёт _m3_snd_finish
+            'single': False,
+            'outstanding': 0,
+            'fresh': 0,
+            # Режимы трасс на время прогона — вернёт _m3_snd_finish
             'trc_saved': {t: (getattr(self, f'trc_{t}_on').currentText(),
                               getattr(self, f'trc_{t}_acc').currentText())
                           for t in (1, 2)},
-            'acc_kind': ADD_TRACE_MODE.get(
-                self.combo_trace_acc.currentText().strip()),
-            'first': True,   # первая фаза 'off' ждёт стартового сигнала
+            'first': True,
+            'cur_span_hz': self._m3_snd_span_restore,
         }
         self._m3_snd_seq = seq
         self._send_cmd('trace_acc_set:Clear Write')
@@ -322,6 +332,50 @@ class Method3MeasMixin:
         self._m3_snd_lock_ui(True)
         self._m3_snd_carrier(0)
 
+    def _m3_snd_trace_acc(self, t: int, text: str) -> None:
+        """Вид накопления трассы t — как клик по trc_{t}_acc.
+
+        Комбобокс может не быть атрибутом окна — тогда только вид
+        буфера в _acc_entries решает накопление, текст пропускаем.
+        """
+        combo = getattr(self, f'trc_{t}_acc', None)
+        if combo is not None:
+            combo.setCurrentText(text)
+
+    def _m3_snd_trace(self, t: int, mode: str) -> None:
+        """Режим трассы t — как клик по комбобоксу: обработчик жив.
+
+        Сигналы НЕ блокируем: обработчик сам шлёт прибору команду и
+        обновляет буфер/легенду — так же это делает рука в протоколе.
+        """
+        getattr(self, f'trc_{t}_on').setCurrentText(mode)
+
+    def _m3_snd_sweep1(self) -> None:
+        """Служебная развёртка: один кадр для фазы ожидания."""
+        seq = self._m3_snd_seq
+        seq['outstanding'] = seq.get('outstanding', 0) + 1
+        seq['fresh'] = 1
+        self._trace_worker.send_command('sweep_batch:1')
+
+    def _m3_snd_read_off(self) -> None:
+        """Шаги 10–11: Hold трассы 2, среднее ядра — в третий столбец."""
+        seq = self._m3_snd_seq
+        seq['phase'] = 'pause_off'
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_trace(2, TRACE_HOLD)
+        freqs, levels = self._trace_data_for_peak(3)
+        value = float('nan')
+        if freqs is not None and levels is not None and len(levels):
+            seq['bf'] = np.asarray(freqs, dtype=float)
+            value = self._m3_snd_core_value(
+                np.asarray(levels, dtype=float), 'off', seq)
+        else:
+            seq['bf'] = None
+        self._m3_snd_write_cell(2, value)
+        self._m3_snd_audio_output(True)   # шаг 11 протокола
+        QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
+                          lambda s=seq: self._m3_snd_start_packet('on', s))
+
     def _m3_snd_stop_clicked(self) -> None:
         """Стоп прогона — тот же эффект, что повторный клик по «Запуск»."""
         if self._m3_snd_seq is None:
@@ -329,17 +383,17 @@ class Method3MeasMixin:
         self._m3_snd_finish(done=False)
 
     def _m3_snd_carrier(self, ci: int) -> None:
-        """Перестроить пару приборов на носитель ci и уточнить центр.
+        """Перестроить пару приборов на носитель ci: шаги 1–3 ТЗ.
 
-        Строка списка становится текущей — таблица звуков сразу
-        показывает данные носителя. Анализатор — как при двойном клике:
-        фактическая частота из UserRole + 1 (при отсутствии — номинал),
-        генератор ВЧ — номинал через rf_freq. Трасса 1 — ON с чистым
-        буфером (живая кривая под пингом), Трасса 2 — OFF. После
-        выдержки — поисковый пинг: пик трассы становится центром
-        анализатора, чтобы боковые полосы легли точно на тона.
+        Буквально: частота (1), спан 100 кГц только без фактической (2)
+        и СРАЗУ развёртка (3) — в single после set_span трассы нет, её
+        создаёт только явная развёртка. Без неё фаза судит трассу
+        прошлого окна и центрует мимо.
         """
         seq = self._m3_snd_seq
+        chk = getattr(self, 'chk_main_visible', None)
+        if chk is not None:
+            chk.setChecked(False)   # кривая трассы 1 на графике — скрыть
         f_nom = seq['carriers'][ci]
         item = self._m3_sounds_list.item(ci)
         self._m3_sounds_list.setCurrentRow(ci)
@@ -348,163 +402,146 @@ class Method3MeasMixin:
             if item is not None else None
         if f_actual is None:
             f_actual = f_nom
+            seq['cur_span_hz'] = M3_PING_SPAN_HZ
+            self._send_cmd(f'set_span:{M3_PING_SPAN_HZ:.0f}')
         seq['cf_hz'] = f_actual * 1e6
-        seq['phase'] = 'ping_wait'   # попутные кадры от set_cf — мимо
-        self._m3_snd_set_trace(1, TRACE_ON)
-        self._acc_clear(1)
-        self._m3_snd_set_trace(2, TRACE_OFF)
-        self._acc_clear(2)
-        self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
-        self.on_rfgen_freq_changed(f_nom * 1e6)
-        seq['si'] = 0
-        QTimer.singleShot(_M3_SND_CF_WAIT_MS,
-                          lambda: self._m3_snd_ping_ready(seq))
-
-    def _m3_snd_ping_ready(self, seq) -> None:
-        """Выдержка носителя истекла: фаза пинга, уточнение центра.
-
-        В Continuous кадры идут потоком; в Single (со второго носителя)
-        кадр добирается явной развёрткой sweep_batch:1. Защита
-        seq is self._m3_snd_seq — как в _m3_first_ping скана: за паузу
-        прогон могли остановить и запустить заново.
-        """
-        if seq is None or seq is not self._m3_snd_seq:
-            return
-        seq['tries'] = 0
         seq['phase'] = 'ping'
+        seq['tries'] = 0
+        self._m3_snd_set_single()
+        self._m3_snd_trace(1, TRACE_ON)
+        self._m3_snd_trace(2, TRACE_OFF)
+        self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
+        seq['si'] = 0
         seq['stamp'] = time.monotonic()
-        if seq.get('single'):
-            self._m3_snd_batch(1)
+        self._m3_snd_sweep1()   # шаг 3 ТЗ
+        self.on_rfgen_freq_changed(f_nom * 1e6)
 
     def _m3_snd_start_sound(self) -> None:
-        """Фаза «звук выключен» для текущей строки таблицы звуков.
+        """Шаги 6.1–6.3 ТЗ: частота звука, НЧ выключен, спан 5·F, развёртка.
 
-        Спан анализатора — 5·F, частота звука — в поле НЧ (герцы), звук
-        выключен. Пакет off стартует не по таймеру, а по первому кадру
-        с подтверждённым центром и полным окном 5·F: команда set_span
-        доходит до прибора раньше развёртки, и сетка кадра — единственный
-        честный признак нового окна. В Single кадр добирается
-        sweep_batch:1.
+        6.1 — частота в спинбокс и раскрытие секции НЧ; 6.2 — НЧ
+        выключен; спан 5·F и немедленная развёртка (6.3): в single
+        после смены спана трассы нет. Трасса 1 включается заранее:
+        после прошлого звука она в Hold (шаг 16), по замороженной
+        кривой центрировать нельзя.
         """
-        seq = self._m3_snd_seq
-        seq['phase'] = 'span_wait'
-        seq['side'] = None
-        seq['tries'] = 0
-        f_snd = self._m3_sounds[seq['si']]   # герцы
-        seq['span_hz'] = f_snd * 5.0
-        self._send_cmd(f'set_span:{f_snd * 5.0:.0f}')
-        self._m3_snd_audio_freq(f_snd)
-        self._m3_snd_audio_output(False)
-        seq['stamp'] = time.monotonic()
-        if seq.get('single'):
-            self._m3_snd_batch(1)
-
-    def _m3_snd_after(self, kind: str) -> None:
-        """Отложенный переход фазы; после останова таймеры игнорируются."""
         seq = self._m3_snd_seq
         if seq is None:
             return
-        seq['stamp'] = time.monotonic()
-        if kind == 'cf':
-            self._m3_snd_start_sound()
-
-    def _m3_snd_start_packet(self, phase: str) -> None:
-        """Начать пакет фазы: 'off' — Трасса 2 (звук выключен),
-        'on' — Трасса 1 (звук включён).
-
-        Измеряемая трасса включается (ON) с чистым буфером; у 'off'
-        Трасса 1 гасится (OFF), у 'on' Трасса 2 остаётся в Hold — её
-        кривая «выкл» видна на графике рядом с измеряемой. Развёртка —
-        Single с явной пачкой sweep_batch:n: темп накопления задаёт
-        sweeptime прибора. Режим накопления буфера — как выбран
-        в общем комбобоксе накопления.
-        """
-        seq = self._m3_snd_seq
+        f_snd = self._m3_sounds[seq['si']]   # герцы
+        seq['span_hz'] = f_snd * 5.0
+        seq['cur_span_hz'] = seq['span_hz']
+        seq['phase'] = 'span1'
+        sec = getattr(self, 'sec_singen', None)
+        if sec is not None and hasattr(sec, 'set_expanded'):
+            sec.set_expanded(True)   # шаг 6.1 ТЗ: раскрыть секцию НЧ
+        self._m3_snd_trace(1, TRACE_ON)
+        self._m3_snd_audio_freq(f_snd)
+        self._m3_snd_audio_output(False)   # шаг 6.2 ТЗ
+        self._send_cmd(f'set_span:{f_snd * 5.0:.0f}')
         seq['tries'] = 0
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_sweep1()   # шаг 6.3 ТЗ
+
+    def _m3_snd_start_packet(self, phase: str, seq: dict) -> None:
+        """Пакет накопления строки: 10 развёрток, усреднение — буфером.
+
+        'off' — Трасса 2 (звук выключен), 'on' — Трасса 1 (включён).
+        Вид буфера — 'aver' (шаги 8/12 протокола: trc_X_acc «Средний»),
+        буфер чистится перед пакетом; прибор — Clear Write, он каждую
+        развёртку перезаписывает трассу. done пачки — Hold и чтение.
+        """
+        if seq is None or seq is not self._m3_snd_seq:
+            return
+        if seq.get('outstanding', 0) > 0:
+            # В очереди воркера есть не-done доборки — их кадры исчерпали
+            # бы свежесть будущего пакета. Откладываем до их завершения
+            seq['pending_phase'] = phase
+            seq['phase'] = 'packet_wait'
+            return
         seq['stamp'] = time.monotonic()
         self._m3_snd_set_single()
         if phase == 'off':
             seq['phase'] = 'sweep_off'
-            self._m3_snd_set_trace(1, TRACE_OFF)
-            self._acc_clear(1)
-            self._m3_snd_set_trace(2, TRACE_ON)
-            self._acc_clear(2)
+            self._m3_snd_trace(1, TRACE_OFF)
+            self._m3_snd_trace(2, TRACE_ON)
             trc = 2
         else:
             seq['phase'] = 'sweep_on'
-            self._m3_snd_set_trace(2, TRACE_HOLD)
-            self._m3_snd_set_trace(1, TRACE_ON)
-            self._acc_clear(1)
+            self._m3_snd_trace(2, TRACE_HOLD)
+            self._m3_snd_trace(1, TRACE_ON)
             trc = 1
-        if seq.get('acc_kind') is not None:
-            self._acc_entries()[trc]['kind'] = seq['acc_kind']
-        self._m3_acc_prog.start(_M3_SND_FRAMES)
+        self._m3_snd_trace_acc(trc, 'Средний')
+        self._acc_entries()[trc]['kind'] = 'aver'
+        self._acc_clear(trc)
+        self._m3_acc_prog.start(_M3_SND_SWEEPS)
         if getattr(self, '_m3_snd_trig', False):
             # Триггер-режим: развёртки идут потоком batch:1, фазу
-            # завершает внешний сигнал (см. _m3_snd_on_trigger).
-            # 'off' первой строки: накопление начнётся по стартовому
-            # сигналу (trig_on=False); 'on' и последующие 'off' —
-            # накопление идёт с мгновения старта фазы
+            # завершает внешний сигнал (см. _m3_snd_on_trigger)
             seq['trig_end'] = False
             if phase == 'off':
                 seq['trig_on'] = not seq.pop('first', False)
             else:
                 seq['trig_on'] = True
-            seq['packet_id'] = self._m3_snd_batch(1)
+            self._m3_snd_batch(1)
             return
-        seq['packet_id'] = self._m3_snd_batch(_M3_SND_FRAMES)
+        self._m3_snd_batch(_M3_SND_SWEEPS)
 
-    def _m3_snd_set_trace(self, t: int, mode: str) -> None:
-        """Режим трассы t без побочных сигналов комбобокса.
-
-        blockSignals: программная смена режима не должна сбрасывать
-        буферы и трогать маркеры (конвенция метода 2); легенду
-        обновляем вручную.
-        """
-        combo = getattr(self, f'trc_{t}_on')
-        combo.blockSignals(True)
-        combo.setCurrentText(mode)
-        combo.blockSignals(False)
-        self._update_acc_legend()
-
-    def _m3_snd_batch(self, n: int) -> int:
-        """Отправить пакет развёрток; вернуть его порядковый номер.
-
-        sweeps_done воркер шлёт на каждый пакет, в том числе на
-        служебные batch:1 фаз ожидания — их done прилетает уже в фазе
-        пакета. Поэтому чтение буфера открывается только по done того
-        пакета, чей номер записан в seq['packet_id'].
-        """
+    def _m3_snd_batch(self, n: int) -> None:
+        """Пакет развёрток; done одной пачки завершает её."""
         seq = self._m3_snd_seq
-        seq['batch'] = seq.get('batch', 0) + 1
+        seq['outstanding'] = seq.get('outstanding', 0) + 1
+        seq['fresh'] = n
         self._trace_worker.send_command(f'sweep_batch:{n}')
-        return seq['batch']
 
     def _m3_snd_on_sweeps_done(self) -> None:
-        """Пачка развёрток отработана: фаза чтения буфера."""
+        """done пачки. outstanding обнулился — пакет завершён: Hold, чтение."""
         seq = self._m3_snd_seq
         if seq is None:
             return
-        seq['seen'] = seq.get('seen', 0) + 1
-        if seq.get('packet_id') is None or seq['seen'] != seq['packet_id']:
-            return   # done служебного или предыдущего пакета — мимо
-        seq['packet_id'] = None   # потреблён — повторный done не сработает
-        if getattr(self, '_m3_snd_trig', False):
-            if seq['phase'] == 'sweep_off':
-                if seq.get('trig_end'):
-                    seq['phase'] = 'read_off'
-                else:
-                    seq['packet_id'] = self._m3_snd_batch(1)
-            elif seq['phase'] == 'sweep_on':
-                if seq.get('trig_end'):
-                    seq['phase'] = 'read_on'
-                else:
-                    seq['packet_id'] = self._m3_snd_batch(1)
+        seq['outstanding'] = max(0, seq.get('outstanding', 1) - 1)
+        if seq['outstanding'] > 0:
+            return   # done служебной развёртки — пакет ещё не завершён
+        seq['stamp'] = time.monotonic()
+        if seq['phase'] == 'packet_wait':
+            self._m3_snd_start_packet(seq.get('pending_phase', 'off'), seq)
             return
         if seq['phase'] == 'sweep_off':
-            seq['phase'] = 'read_off'
+            if (
+                getattr(self, '_m3_snd_trig', False)
+                and not seq.get('trig_end')
+            ):
+                self._m3_snd_batch(1)
+                return
+            self._m3_snd_read_off()
         elif seq['phase'] == 'sweep_on':
-            seq['phase'] = 'read_on'
+            if (
+                getattr(self, '_m3_snd_trig', False)
+                and not seq.get('trig_end')
+            ):
+                self._m3_snd_batch(1)
+                return
+            self._m3_snd_read_on()
+
+    def _m3_snd_read_on(self) -> None:
+        """Шаги 14–16: Hold трассы 1, максимум ядра — во второй столбец."""
+        seq = self._m3_snd_seq
+        seq['phase'] = 'pause_on'
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_trace(1, TRACE_HOLD)
+        freqs, levels = self._trace_data_for_peak(2)
+        value = float('nan')
+        if freqs is not None and levels is not None and len(levels):
+            seq['bf'] = np.asarray(freqs, dtype=float)
+            value = self._m3_snd_core_value(
+                np.asarray(levels, dtype=float), 'on', seq)
+        else:
+            seq['bf'] = None
+        self._m3_snd_write_cell(1, value)
+        # Сохранение PNG+JSON перед переходом к следующей строке
+        self._m3_snd_snapshot()
+        self._m3_snd_trace(1, TRACE_OFF)
+        self._m3_snd_next()
 
     def _m3_snd_on_trigger(self) -> None:
         """Внешний акустический сигнал — границы фаз триггер-режима.
@@ -550,15 +587,13 @@ class Method3MeasMixin:
         seq['single'] = True
 
     def _m3_snd_on_frame(self, state) -> None:
-        """Полные кадры ведут фазы прогона (quick-кадры — мимо).
+        """Кадром фазы считается только кадр из пачки (метка 'fresh').
 
-        'ping': пик трассы — в центр анализатора. 'span_wait': кадр
-        с подтверждённым центром и полным окном 5·F открывает пакет off
-        (смена спана доходит до прибора позже команды — фактическая
-        сетка кадра честно показывает окно развёртки). 'sweep_*': кадры
-        пакета копят буфер, сами для машины не действия.
-        'read_off'/'read_on': первый полный кадр после пакета — буфер
-        готов, значение пишется в таблицу.
+        Опросные кадры воркера (Continuous-цикл) приходят без привязки
+        к завершению развёртки и в Single несут несогласованную сетку —
+        все фазы судят только свежие кадры. Пинг: пик несущей — в центр
+        анализатора (шаги 3–4, 6.4–6.5). span1: полнота окна и повторная
+        центровка (шаги 6.3–6.5).
         """
         seq = self._m3_snd_seq
         if seq is None:
@@ -566,106 +601,198 @@ class Method3MeasMixin:
         bf = getattr(state, 'freqs', None)
         lv = getattr(state, 'levels', None)
         if bf is None or lv is None or not len(bf) or not len(lv):
-            return   # quick-кадр или пустой кадр — для фаз не годится
+            return
+        if seq.get('fresh', 0) <= 0:
+            return
+        if not getattr(state, 'swept', False):
+            return   # опросный кадр: штампуем, но фазам не отдаём и не съедаем fresh
+        seq['fresh'] -= 1
+        seq['stamp'] = time.monotonic()   # живой кадр — не затишье
         if seq['phase'] == 'ping':
             self._m3_snd_ping_frame(state, seq)
-            return
-        if seq['phase'] == 'span_wait':
-            seq['stamp'] = time.monotonic()
-            bf, levels = self._m3_snd_frame_arrays(state)
-            if bf is None or levels is None \
-                    or not self._m3_center_confirmed(state, seq['cf_hz']) \
-                    or not np.isfinite(levels).any() \
-                    or (seq.get('span_hz') is not None
-                        and float(bf[-1] - bf[0]) < seq['span_hz'] * 0.95):
-                seq['tries'] = seq.get('tries', 0) + 1
-                if seq['tries'] > 8:
-                    QMessageBox.warning(
-                        self, _M3_TITLE,
-                        'Анализатор не перестроился — прогон остановлен.')
-                    self._m3_snd_finish(done=False)
-                    return
-                if seq.get('single'):
-                    self._m3_snd_batch(1)
-                return
-            self._m3_snd_start_packet('off')
-            return
-        if seq['phase'] in ('sweep_off', 'sweep_on'):
-            seq['stamp'] = time.monotonic()
+        elif seq['phase'] == 'ping2':
+            self._m3_snd_ping2_frame(state, seq)
+        elif seq['phase'] == 'span1':
+            self._m3_snd_span1_frame(state, seq)
+        elif seq['phase'] == 'span2':
+            self._m3_snd_span2_frame(state, seq)
+        elif seq['phase'] == 'packet_wait':
+            pass   # кадр доборки — ждём его done, пакет запустит done
+        elif seq['phase'] in ('sweep_off', 'sweep_on'):
             self._m3_acc_prog.step()
-            return
-        if seq['phase'] == 'read_off':
-            seq['stamp'] = time.monotonic()
-            freqs, levels = self._trace_data_for_peak(3)
-            if freqs is None or levels is None or not len(levels):
-                return
-            seq['phase'] = 'pause_off'
-            seq['bf'] = np.asarray(freqs, dtype=float)
-            value = self._m3_snd_core_value(
-                np.asarray(levels, dtype=float), 'off', seq)
-            self._m3_snd_write_cell(2, value)
-            self._m3_snd_set_trace(2, TRACE_HOLD)
-            self._m3_snd_audio_output(True)
-            QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
-                              lambda: self._m3_snd_start_packet('on'))
-            return
-        if seq['phase'] == 'read_on':
-            seq['stamp'] = time.monotonic()
-            freqs, levels = self._trace_data_for_peak(2)
-            if freqs is None or levels is None or not len(levels):
-                return
-            seq['phase'] = 'pause_on'
-            seq['bf'] = np.asarray(freqs, dtype=float)
-            value = self._m3_snd_core_value(
-                np.asarray(levels, dtype=float), 'on', seq)
-            self._m3_snd_write_cell(1, value)
-            self._m3_snd_set_trace(1, TRACE_HOLD)
-            self._m3_snd_audio_output(False)
-            self._m3_snd_next()
 
-    def _m3_snd_ping_frame(self, state, seq: dict) -> None:
-        """Кадр фазы 'ping': несущий пик — в центр анализатора.
+    def _m3_snd_span1_frame(self, state, seq: dict) -> None:
+        """Кадр развёртки 6.3: точная центровка по пику (шаг 6.4 ТЗ).
 
-        Центр не подтвердился или трасса пуста — повторная развёртка
-        (в Continuous — просто ждать следующий кадр); лимит 8 — идём
-        с прежним центром, не останавливая прогон. Пик найден — set_cf
-        на него, seq['cf_hz'] обновляется: боковые полосы и область
-        ядра отсчитываются от фактической несущей. Выдержка — на оседание
-        перестройки, кадры фазы 'ping_wait' отбрасываются.
+        Страж сетки: кадр обязан нести окно 5·F — до доборки воркер
+        отдаёт трассу прошлого окна, его координаты чужие. Пик найден —
+        set_cf на него (6.4), выдержка на оседание, затем развёртка 6.5.
         """
-        seq['stamp'] = time.monotonic()
-        if not self._m3_center_confirmed(state, seq['cf_hz']):
-            seq['tries'] = seq.get('tries', 0) + 1
-            if seq['tries'] > 8:
-                self._m3_snd_ping_done(seq)
-                return
-            if seq.get('single'):
-                self._trace_worker.send_command('sweep_batch:1')
-            return
         bf, levels = self._m3_snd_frame_arrays(state)
         if bf is None or levels is None or not np.isfinite(levels).any():
             seq['tries'] = seq.get('tries', 0) + 1
-            if seq['tries'] > 8:
-                self._m3_snd_ping_done(seq)
-                return
-            if seq.get('single'):
-                self._trace_worker.send_command('sweep_batch:1')
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_start_packet('off', seq)   # с прежним центром
             return
-        seq['tries'] = 0
+        if self._m3_snd_window_bad(state, seq, seq.get('span_hz')):
+            seq['tries'] = seq.get('tries', 0) + 1
+            print(f'[M3SND] span1: окно кадра не 5·F — добираем '
+                  f'развёртку ({seq["tries"]})')
+            if seq['tries'] <= 4:
+                self._send_cmd(f'set_span:{seq["span_hz"]:.0f}')
+                self._m3_snd_sweep1()
+            else:
+                QMessageBox.warning(
+                    self, _M3_TITLE,
+                    f'Анализатор не применил спан {seq["span_hz"]:.0f} Гц '
+                    '— прогон остановлен. Проверьте RBW.')
+                self._m3_snd_finish(done=False)
+            return
         i = int(np.nanargmax(levels))
         seq['cf_hz'] = float(bf[i])
-        seq['phase'] = 'ping_wait'
         self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
-        QTimer.singleShot(_M3_SND_CF_WAIT_MS,
-                          lambda: self._m3_snd_after('cf'))
+        seq['phase'] = 'span_wait'   # выдержка: set_cf доезжает не сразу
+        seq['tries'] = 0
+        seq['stamp'] = time.monotonic()
+        QTimer.singleShot(_M3_SND_SETTLE_MS,
+                          lambda s=seq: self._m3_snd_span2_ready(s))
 
-    def _m3_snd_ping_done(self, seq: dict) -> None:
+    def _m3_snd_span2_ready(self, seq) -> None:
+        """Выдержка после 6.4 истекла: развёртка 6.5 (контроль центра)."""
+        if seq is None or seq is not self._m3_snd_seq:
+            return
+        seq['phase'] = 'span2'
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_sweep1()
+
+    def _m3_snd_span2_frame(self, state, seq: dict) -> None:
+        """Кадр развёртки 6.5: проверка центра, повтор при сдвиге.
+
+        Пик в пределах max(бин + 1 Гц, пол-RBW) от центра окна — пакет
+        off (шаг 8 ТЗ). Иначе — снова 6.4–6.5 (лимит 3), дальше с
+        текущим центром. Страж сетки — как в span1.
         """
-        Пинг не удался — идти с прежним центром
-        (прогон не останавливаем)."""
+        bf, levels = self._m3_snd_frame_arrays(state)
+        if bf is None or levels is None or not np.isfinite(levels).any():
+            self._m3_snd_start_packet('off', seq)
+            return
+        width = float(bf[-1] - bf[0])
+        if self._m3_snd_window_bad(state, seq, seq.get('span_hz')):
+            seq['tries'] = seq.get('tries', 0) + 1
+            print(f'[M3SND] span2: окно кадра не 5·F — добираем '
+                  f'развёртку ({seq["tries"]})')
+            if seq['tries'] <= 4:
+                self._send_cmd(f'set_span:{seq["span_hz"]:.0f}')
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_start_packet('off', seq)
+            return
+        i = int(np.nanargmax(levels))
+        peak = float(bf[i])
+        center = 0.5 * (bf[0] + bf[-1])
+        bin_hz = width / max(len(bf) - 1, 1)
+        seq['cf_hz'] = center   # фактический центр окна — в математику полос
+        if abs(peak - center) <= max(bin_hz + 1.0, 0.5 * seq['rbw_hz']):
+            self._m3_snd_start_packet('off', seq)
+            return
+        seq['tries'] = seq.get('tries', 0) + 1
+        print(f'[M3SND] span2 (звук {seq["si"] + 1}): пик {peak:.1f} Гц, '
+              f'центр {center:.1f} Гц, сдвиг {peak - center:+.1f} Гц '
+              f'— повтор центровки ({seq["tries"]})')
+        if seq['tries'] > 3:
+            self._m3_snd_start_packet('off', seq)
+            return
+        self._send_cmd(f'set_cf:{peak:.0f}')
+        seq['phase'] = 'span_wait'
+        seq['stamp'] = time.monotonic()
+        QTimer.singleShot(_M3_SND_SETTLE_MS,
+                          lambda s=seq: self._m3_snd_span2_ready(s))
+
+    def _m3_snd_ping_frame(self, state, seq: dict) -> None:
+        """Кадр шага 3: грубая центровка пика (шаг 4 ТЗ).
+
+        Страж сетки: кадр обязан нести окно ожидаемого спана — до
+        доборки воркер отдаёт трассу прошлого окна. Пик найден — set_cf
+        на него (шаг 4), выдержка, затем шаг 5. Трасса пуста или сетка
+        чужая — доборка, лимит 3 — дальше с прежним центром.
+        """
+        bf, levels = self._m3_snd_frame_arrays(state)
+        if bf is None or levels is None or not np.isfinite(levels).any():
+            seq['tries'] = seq.get('tries', 0) + 1
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_ping2_arm(seq)
+            return
+        expect = seq.get('cur_span_hz')
+        if self._m3_snd_window_bad(state, seq, expect):
+            seq['tries'] = seq.get('tries', 0) + 1
+            print(f'[M3SND] ping: окно кадра не {expect:.0f} Гц — '
+                  f'добираем развёртку ({seq["tries"]})')
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_ping2_arm(seq)
+            return
+        i = int(np.nanargmax(levels))
+        seq['cf_hz'] = float(bf[i])
+        self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
+        self._m3_snd_ping2_arm(seq)
+
+    def _m3_snd_ping2_arm(self, seq: dict) -> None:
+        """Выдержка после шага 4, затем шаг 5 — контрольная развёртка."""
         seq['phase'] = 'ping_wait'
-        QTimer.singleShot(_M3_SND_CF_WAIT_MS,
-                          lambda: self._m3_snd_after('cf'))
+        seq['stamp'] = time.monotonic()
+        QTimer.singleShot(_M3_SND_SETTLE_MS,
+                          lambda s=seq: self._m3_snd_ping2_ready(s))
+
+    def _m3_snd_ping2_ready(self, seq) -> None:
+        if seq is None or seq is not self._m3_snd_seq:
+            return
+        seq['phase'] = 'ping2'
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_sweep1()
+
+    def _m3_snd_ping2_frame(self, state, seq: dict) -> None:
+        """Кадр шага 5: центр подтверждён — к звукам (шаг 6 ТЗ).
+
+        Пик в пределах max(бин + 1 Гц, пол-RBW) от центра окна — идём
+        дальше: такой сдвиг на максимум ядра полосы 4·RBW не влияет,
+        а дрейф генератора в единицы герц в него укладывается. Иначе —
+        повтор шагов 4–5 (лимит 3), дальше с текущим центром.
+        """
+        bf, levels = self._m3_snd_frame_arrays(state)
+        if bf is None or levels is None or not np.isfinite(levels).any():
+            self._m3_snd_start_sound()
+            return
+        width = float(bf[-1] - bf[0])
+        expect = seq.get('cur_span_hz')
+        if self._m3_snd_window_bad(state, seq, expect):
+            seq['tries'] = seq.get('tries', 0) + 1
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_start_sound()
+            return
+        i = int(np.nanargmax(levels))
+        peak = float(bf[i])
+        center = 0.5 * (bf[0] + bf[-1])
+        bin_hz = width / max(len(bf) - 1, 1)
+        seq['cf_hz'] = center   # фактический центр окна — в математику полос
+        if abs(peak - center) <= max(bin_hz + 1.0, 0.5 * seq['rbw_hz']):
+            self._m3_snd_start_sound()
+            return
+        seq['tries'] = seq.get('tries', 0) + 1
+        print(f'[M3SND] ping2: пик {peak:.1f} Гц, центр {center:.1f} Гц, '
+              f'сдвиг {peak - center:+.1f} Гц — '
+              f'повтор центровки ({seq["tries"]})')
+        if seq['tries'] > 3:
+            self._m3_snd_start_sound()
+            return
+        self._send_cmd(f'set_cf:{peak:.0f}')
+        self._m3_snd_ping2_arm(seq)
 
     def _m3_snd_frame_arrays(self, state) -> tuple[np.ndarray | None,
                                                    np.ndarray | None]:
@@ -774,6 +901,14 @@ class Method3MeasMixin:
             return
         seq['ci'] += 1
         if seq['ci'] < len(seq['carriers']):
+            # Шаги 18–19 протокола на границе носителей: погасить звук,
+            # выключить обе трассы, вернуть основную трассу на график
+            self._m3_snd_audio_output(False)
+            self._m3_snd_trace(1, TRACE_OFF)
+            self._m3_snd_trace(2, TRACE_OFF)
+            chk = getattr(self, 'chk_main_visible', None)
+            if chk is not None:
+                chk.setChecked(True)
             self._m3_snd_carrier(seq['ci'])
             return
         self._m3_snd_finish(done=True)
@@ -816,9 +951,9 @@ class Method3MeasMixin:
         if code:
             self._send_cmd(f'trace_acc_set:{code}')
         # Трассы — вернуть то, что было до прогона; буферы очистить
-        for t, (on_txt, acc_txt) in seq['trc_saved'].items():
-            self._m3_snd_set_trace(t, on_txt)
-            getattr(self, f'trc_{t}_acc').setCurrentText(acc_txt)
+        for t, (on_txt, acc_txt) in seq.get('trc_saved', {}).items():
+            self._m3_snd_trace(t, on_txt)
+            self._m3_snd_trace_acc(t, acc_txt)
             self._acc_clear(t)
         self._update_acc_legend()
         # Восстановить то, что было до прогона: спан и НЧ
@@ -826,6 +961,10 @@ class Method3MeasMixin:
         if restore is not None:
             self._send_cmd(f'set_span:{restore:.0f}')
         self._m3_snd_span_restore = None
+        restore_vis = getattr(self, '_m3_snd_mainvis_restore', None)
+        if restore_vis is not None and getattr(self, 'chk_main_visible', None):
+            self.chk_main_visible.setChecked(restore_vis)
+        self._m3_snd_mainvis_restore = None
         f_snd = getattr(self, '_m3_snd_singen_freq_restore', None)
         if f_snd is not None:
             self.tb_freq_sin.setValue(f_snd)
@@ -849,10 +988,15 @@ class Method3MeasMixin:
         if seq is None:
             return
         if time.monotonic() - seq['stamp'] > seq['stall_ms'] / 1000:
+            print(f"[M3SND] watchdog: phase={seq['phase']}, "
+                  f"fresh={seq.get('fresh')}, "
+                  f"outstanding={seq.get('outstanding')}, "
+                  f"тишина {time.monotonic() - seq['stamp']:.1f} с, "
+                  f"лимит {seq['stall_ms'] / 1000:.1f} с")
+            self._m3_snd_finish(done=False)
             QMessageBox.warning(
                 self, _M3_TITLE,
                 'Анализатор перестал передавать кадры — прогон остановлен.')
-            self._m3_snd_finish(done=False)
 
     def _m3_snd_lock_ui(self, locked: bool) -> None:
         """Замок на время прогона: скан-контролы, список, таблица, кнопки.
@@ -1110,3 +1254,66 @@ class Method3MeasMixin:
         else:
             self._m3_active_carrier = None
         self._m3_fill_sounds_table(self._m3_active_carrier)
+
+    def _m3_snd_snapshot(self) -> None:
+        """Сохранить PNG графика и JSON записи текущей строки.
+
+        Вызывается в _m3_snd_read_on: трасса 1 в Hold (измерение «вкл»),
+        трасса 2 в Hold («выкл») — на графике обе кривые. Имена файлов:
+        '<носитель>MHz_<звук>Hz_<время>'. Ошибка сохранения не роняет
+        прогон — печатается в консоль, измерение продолжается.
+        """
+        seq = self._m3_snd_seq
+        f_nom = seq['carriers'][seq['ci']]
+        f_snd = self._m3_sounds[seq['si']]
+        base = (f'{f_nom:g}MHz_{f_snd:g}Hz_'
+                f'{datetime.now().strftime("%Y%m%d_%H%M%S")}')
+        try:
+            out_dir = os.path.join(self.work_dir(), 'M3_sound')
+            os.makedirs(out_dir, exist_ok=True)
+            # PNG: снимок виджета графика вместе с сетками-областями
+            ImageExporter(self.plotWidget.plotItem).export(
+                os.path.join(out_dir, base + '.png'))
+            # JSON: запись измерения с приборными параметрами
+            row = self._m3_carrier_data[f_nom][seq['si']]
+            rec = {
+                'carrier_mhz': f_nom,
+                'cf_hz': seq.get('cf_hz'),
+                'sound_hz': f_snd,
+                'span_hz': seq.get('span_hz'),
+                'rbw_hz': seq.get('rbw_hz'),
+                'side': seq.get('side'),
+                'level_on_db': row[0],
+                'level_off_db': row[1],
+                'sweeps': _M3_SND_SWEEPS,
+                'saved': datetime.now().isoformat(timespec='seconds'),
+            }
+            with open(os.path.join(out_dir, base + '.json'),
+                      'w', encoding='utf-8') as f:
+                json.dump(rec, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f'[M3SND] snapshot не сохранён: {e}')
+
+    def _m3_snd_window_bad(self, state, seq: dict,
+                           expect: float | None) -> bool:
+        """Кадр чужого окна? Верим ответу прибора, сетка — запасной вариант.
+
+        state.span приходит в МГц (и в полных кадрах, и в пачках —
+        единые единицы). expect is None — спан в фазе не менялся,
+        проверять нечего.
+        """
+        if expect is None:
+            return False
+        rep = getattr(state, 'span', None)
+        if rep is not None:
+            rep_hz = float(rep) * 1e6
+            bad = abs(rep_hz - expect) > 0.05 * expect
+            if bad:
+                print(f'[M3SND] прибор отдаёт span {rep_hz:.0f} Гц '
+                      f'вместо ожидаемых {expect:.0f} Гц')
+            return bad
+        bf = getattr(state, 'freqs', None)
+        if bf is None or not len(bf):
+            return False
+        width = float(bf[-1] - bf[0])
+        return abs(width - expect) > 0.05 * expect

@@ -30,10 +30,10 @@ from instruments.sg8 import SG8
 #            10 % = 26 дБ); перевод в проценты: m = 2·10^((Lsb−Lc)/20)
 #   'onoff' — разница «вкл−выкл»: Lsb − медиана трассы (пол).
 #            0 дБ = боковая в шуме, растёт с заметностью модуляции
+M3_PING_SPAN_HZ = 100_000   # широкий спан поиска первой частоты
 _M3_DELTA_MODE = 'span'
 _M3_TRACE_LIMIT = 1e20    # уровни выше — служебный мусор прибора ('9.91E37')
 _M3_SETTLE_FRAMES = 1     # чистых кадров выждать после перестройки
-_M3_PING_SPAN_HZ = 100_000   # широкий спан поиска первой частоты
 _M3_PING_MAX_TRIES = 8     # попыток пинга на точку (мусор + пик у края)
 _M3_PING_EDGE_FRAC = 0.05  # пик ближе 5% ширины окна к краю — подозрителен
 _M3_FIRST_WAIT_MS = 2000   # пауза первой точки: перестройка + широкий спан
@@ -203,9 +203,9 @@ class Method3ScanMixin:
         # Первая точка — поиск широким спаном: на высоких частотах
         # ошибка генератора может вывести сигнал за рабочий спан
         span0 = self._freq_text_to_hz(self.label_span)
-        if span0 is not None and span0 < _M3_PING_SPAN_HZ:
+        if span0 is not None and span0 < M3_PING_SPAN_HZ:
             seq['span_restore_hz'] = span0
-            self._send_cmd(f'set_span:{_M3_PING_SPAN_HZ:.0f}')
+            self._send_cmd(f'set_span:{M3_PING_SPAN_HZ:.0f}')
         else:
             seq['span_restore_hz'] = None
         QTimer.singleShot(0, self._m3_next_frequency)

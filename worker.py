@@ -269,6 +269,8 @@ class TraceWorker(QObject):
                 'set_cf:abc').
             Любое исключение VISA/SCPI от драйвера анализатора.
         """
+        if cmd.startswith(('set_span', 'set_cf', 'sweep_batch')):
+            print(f'[M3SND] воркер исполняет: {cmd}')
         if cmd.startswith('rbw_type_set:'):
             val = cmd.split('rbw_type_set:', 1)[1]
             self._analyzer.set_type_filter_rbw(val)
@@ -372,18 +374,26 @@ class TraceWorker(QObject):
                 print('[WORKER] INIT не подтверждён (*OPC?)')
         elif cmd.startswith('sweep_batch:'):
             n = int(cmd.split('sweep_batch:', 1)[1])
+            t0 = time.time()
             for _ in range(n):
                 if not self._running:
-                    break           # shutdown не тащит за собой пакет
+                    break
                 ok = self._analyzer.imm_emit()
                 if not ok:
                     print('[WORKER] INIT не подтверждён (*OPC?)')
                 st = DeviceState()
+                st.swept = True   # кадр после явного пинка, не опросный
                 st.levels = self._analyzer.get_trace_data_lvl(1)
                 st.freqs = self._analyzer.get_trace_data_freq(1, dim=Dim.Hz)
+                try:
+                    st.span = self._analyzer.get_span(dim=Dim.MHz)
+                except Exception as e:
+                    print(f'[WORKER] span в пачке: {e}')
                 if st.levels:
                     st.marker_level = float(max(st.levels))
-                self.state_ready.emit(st)   # кадр = одна завершённая развёртка
+                self.state_ready.emit(st)
+            print(f'[WORKER] sweep_batch:{n} исполнен за '
+                  f'{time.time() - t0:.2f} с')
             self.sweeps_done.emit()
         elif cmd == 'auto_max_on':
             self._analyzer.active_mrk().peak_track(2)
@@ -406,6 +416,8 @@ class TraceWorker(QObject):
         Args:
             command: строка команды в формате _execute_command.
         """
+        if command.startswith(('set_span', 'set_cf', 'sweep_batch')):
+            print(f'[M3SND] -> в очередь: {command}')
         self._commands.append(command)
 
     def stop(self):

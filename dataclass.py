@@ -45,3 +45,6 @@ class DeviceState:
 
     # Ошибки
     errors: list[str] | None = None
+
+    # Служебное: кадр получен после явного пинка (imm_emit) внутри пачки
+    swept: bool = False
