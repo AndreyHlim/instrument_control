@@ -605,7 +605,7 @@ class Method3MeasMixin:
         if seq.get('fresh', 0) <= 0:
             return
         if not getattr(state, 'swept', False):
-            return   # опросный кадр: штампуем, но фазам не отдаём и не съедаем fresh
+            return   # опросный кадр: штампуем, но фазам не отдаём
         seq['fresh'] -= 1
         seq['stamp'] = time.monotonic()   # живой кадр — не затишье
         if seq['phase'] == 'ping':
@@ -1259,23 +1259,32 @@ class Method3MeasMixin:
         """Сохранить PNG графика и JSON записи текущей строки.
 
         Вызывается в _m3_snd_read_on: трасса 1 в Hold (измерение «вкл»),
-        трасса 2 в Hold («выкл») — на графике обе кривые. Имена файлов:
-        '<носитель>MHz_<звук>Hz_<время>'. Ошибка сохранения не роняет
-        прогон — печатается в консоль, измерение продолжается.
+        трасса 2 в Hold («выкл») — на графике обе кривые. PNG — в
+        'M3_sound/ScreenShots', JSON — в 'M3_sound', имена
+        '<носитель МГц> MHz_<звук Гц> Hz.<расширение>' — частоты целыми,
+        оба файла перезаписываются свежим прогоном. Размер PNG
+        фиксированный 1200×800. JSON пишется целиком, без дополнения
+        существующего. Ошибка сохранения не роняет прогон — печатается
+        в консоль, измерение продолжается.
         """
         seq = self._m3_snd_seq
-        f_nom = seq['carriers'][seq['ci']]
-        f_snd = self._m3_sounds[seq['si']]
-        base = (f'{f_nom:g}MHz_{f_snd:g}Hz_'
-                f'{datetime.now().strftime("%Y%m%d_%H%M%S")}')
+        f_nom = int(round(seq['carriers'][seq['ci']]))
+        f_snd = int(round(self._m3_sounds[seq['si']]))
+        name = f'{f_nom} MHz_{f_snd} Hz'
         try:
             out_dir = os.path.join(self.work_dir(), 'M3_sound')
             os.makedirs(out_dir, exist_ok=True)
-            # PNG: снимок виджета графика вместе с сетками-областями
-            ImageExporter(self.plotWidget.plotItem).export(
-                os.path.join(out_dir, base + '.png'))
+            # PNG: снимок графика вместе с сетками-областями,
+            # фиксированный размер 1200x800
+            shots = os.path.join(out_dir, 'ScreenShots')
+            os.makedirs(shots, exist_ok=True)
+            ex = ImageExporter(self.plotWidget.plotItem)
+            ex.parameters()['width'] = 1200
+            ex.parameters()['height'] = 800
+            ex.export(os.path.join(shots, name + '.png'))
             # JSON: запись измерения с приборными параметрами
-            row = self._m3_carrier_data[f_nom][seq['si']]
+            row = self._m3_carrier_data[
+                seq['carriers'][seq['si']]][seq['si']]
             rec = {
                 'carrier_mhz': f_nom,
                 'cf_hz': seq.get('cf_hz'),
@@ -1288,7 +1297,7 @@ class Method3MeasMixin:
                 'sweeps': _M3_SND_SWEEPS,
                 'saved': datetime.now().isoformat(timespec='seconds'),
             }
-            with open(os.path.join(out_dir, base + '.json'),
+            with open(os.path.join(out_dir, name + '.json'),
                       'w', encoding='utf-8') as f:
                 json.dump(rec, f, ensure_ascii=False, indent=2)
         except Exception as e:
