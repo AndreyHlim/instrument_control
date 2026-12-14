@@ -1,8 +1,11 @@
 import time
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QProgressBar
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+                             QPushButton, QSizePolicy)
 
+from gui.styles import Style
 from instruments.mic_trigger import MicTrigger
 
 
@@ -34,19 +37,39 @@ class TrigMixin:
         self.but_trig_cal = w['but_trig_cal']
         self.but_trig_cal.clicked.connect(self.on_trig_calibrate)
 
-        # Индикатор уровня + строка состояния в одном ряду: полоса и
-        # метка живут в hbox, а он уже идёт как содержимое строки
+        # Индикатор уровня: строка «Уровень» — кнопка обновления рядом
+        # с заголовком и полоса; строка состояния — отдельным рядом ниже
         self.bar_trig_level = QProgressBar()
         self.bar_trig_level.setRange(0, 100)
         self.bar_trig_level.setTextVisible(False)
         self.bar_trig_level.setToolTip('Уровень бина триггерной частоты')
         self.lbl_trig_status = QLabel('Микрофон: …')
+        # Метка не должна раздувать панель под длинное имя устройства:
+        # ширину берёт из раскладки, длинный текст переносится,
+        # минимальная ширина — нулевая
+        self.lbl_trig_status.setWordWrap(True)
+        self.lbl_trig_status.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_trig_status.setMinimumWidth(0)
+        self.but_trig_refresh = QPushButton()
+        self.but_trig_refresh.setIcon(QIcon('gui/icons/refresh.png'))
+        self.but_trig_refresh.setToolTip(
+            'Перезапустить поток микрофона — например, '
+            'если устройство подключено после старта программы')
+        self.but_trig_refresh.clicked.connect(self.on_trig_refresh)
+        self.but_trig_refresh.setStyleSheet(Style.BUT_SQUARE)
         trig_row = QHBoxLayout()
         trig_row.setContentsMargins(0, 0, 0, 0)
         trig_row.setSpacing(4)
-        trig_row.addWidget(self.bar_trig_level, 2)   # полоса — 2/3 ширины
-        trig_row.addWidget(self.lbl_trig_status, 1)  # статус — 1/3
+        trig_row.addWidget(self.bar_trig_level, 1)   # полоса тянется
+        trig_row.addWidget(self.but_trig_refresh)
         self.sec_trig.add_row_layout('Уровень', trig_row)
+
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(4)
+        status_row.addWidget(self.lbl_trig_status, 1)
+        self.sec_trig.add_row_layout('', status_row)
 
         self._trig = MicTrigger(freq_hz=self.tb_trig_freq.value(),
                                 on_thr_dbfs=self.tb_trig_thr.value())
@@ -56,6 +79,7 @@ class TrigMixin:
             # Триггер — факультативная функция: без микрофона программа
             # работает как раньше, честно напишем в статусе
             print(f'[TRIG] микрофон недоступен: {e}')
+            self.lbl_trig_status.setText(f'микрофон: нет потока ({e})')
 
         self.but_trig_check.clicked.connect(self.on_trig_check)
         self.tb_trig_freq.valueChanged.connect(self.on_trig_freq_changed)
@@ -119,8 +143,9 @@ class TrigMixin:
         # Шкала полосы: −80…+14 dBFS → 0…100 (окно видно и в SPL)
         self.bar_trig_level.setValue(max(0, min(100, int(
             round((db + 80.0) / 94.0 * 100.0)))))
+        name = self._trig_short_name(getattr(self._trig, 'device_name', ''))
         self.lbl_trig_status.setText(
-            f'микрофон: ок. {disp:.0f} {unit}')
+            f'микрофон: ок ({name}). {disp:.0f} {unit}')
 
     # --- Кнопка «Проверить» --------------------------------------------------
 
@@ -169,6 +194,29 @@ class TrigMixin:
         self.but_trig_cal.setEnabled(False)
         self._trig_check_deadline = time.monotonic() + 3.0
 
+    def on_trig_refresh(self) -> None:
+        """Перезапустить поток микрофона: устройство подключено после старта.
+
+        Работает с тем же экземпляром MicTrigger — счётчики событий
+        сохраняются, ссылки на детектор (прогон метода 3) остаются
+        действительными. Частота и пороги в объекте уже установлены —
+        обновление их не трогает. Перед стартом пересканируются
+        устройства PortAudio. При неудаче старта ошибка остаётся
+        в статусе секции до следующей попытки.
+        """
+        self._trig.stop()
+        self._trig.device_name = ''
+        self._trig_error = None
+        try:
+            MicTrigger.rescan()
+        except Exception as e:
+            print(f'[TRIG] пересканирование устройств не удалось: {e}')
+        try:
+            self._trig.start()
+        except Exception as e:
+            print(f'[TRIG] микрофон недоступен: {e}')
+            self._trig_error = str(e)
+
     def _trig_check_report(self) -> None:
         self._trig_check_deadline = None
         self.but_trig_check.setEnabled(True)
@@ -211,3 +259,9 @@ class TrigMixin:
             txt = (f'Сигнала нет ({disp:.0f} {unit}).\nМикрофон молчит: '
                    'проверьте устройство ввода и включён ли источник.')
         QMessageBox.information(self, 'Акустический триггер', txt)
+
+    @staticmethod
+    def _trig_short_name(name: str) -> str:
+        """Короткое имя устройства для статуса: до скобки или порезано."""
+        base = name.split(' (', 1)[0]
+        return base if len(base) <= 28 else base[:27] + '…'

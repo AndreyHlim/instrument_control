@@ -35,6 +35,7 @@ class MicTrigger(QObject):
     """
 
     trigger_fired = pyqtSignal()
+    LOOPBACK_HINTS = ('stereo mix', 'loopback', 'sound mapper')
 
     def __init__(self, freq_hz: float = 3333.0,
                  min_duration_s: float = 0.5,
@@ -42,7 +43,7 @@ class MicTrigger(QObject):
                  on_thr_dbfs: float = -40.0, off_thr_dbfs: float = -46.0,
                  quiet_s: float = 0.15,
                  coherence: float = 0.4, coh_window_s: float = 0.12,
-                 parent=None):
+                 device=None, parent=None):
         super().__init__(parent)
         self.freq_hz = freq_hz
         self.samplerate = samplerate
@@ -50,6 +51,8 @@ class MicTrigger(QObject):
         self.on_thr_dbfs = on_thr_dbfs
         self.off_thr_dbfs = off_thr_dbfs
         self._coherence = coherence
+        self._device = device     # индекс устройства ввода или None
+        self.device_name = ''     # имя устройства — для статуса в GUI
 
         # Блоков на длительность (~0.5 с) и на затихание (~0.15 с)
         self._n_on = max(1, round(min_duration_s * samplerate / blocksize))
@@ -73,11 +76,63 @@ class MicTrigger(QObject):
 
     # --- Жизненный цикл ---------------------------------------------------
 
+    @staticmethod
+    def input_devices() -> list[tuple[int, str]]:
+        """Устройства ввода системы: список (индекс, имя)."""
+        out = []
+        for i, info in enumerate(sd.query_devices()):
+            if int(info.get('max_input_channels', 0)) > 0:
+                out.append((i, str(info['name'])))
+        return out
+
+    @staticmethod
+    def rescan() -> None:
+        """Перечитать устройства: PortAudio кэширует список на момент
+        инициализации, подключённое после старта устройство в него
+        само не попадает. Терминация и повторная инициализация
+        заставляют пересканировать шину."""
+        sd._terminate()
+        sd._initialize()
+
     def start(self) -> None:
-        """Начать слушать. Повторный вызов безвреден."""
+        """Начать слушать. Повторный вызов безвреден.
+
+        Устройство — явное (self._device) либо ввод по умолчанию.
+        Перед открытием проверяем, что устройство — настоящий вход
+        (max_input_channels > 0); имя с признаком стереомикса/loopback
+        печатаем предупреждением в консоль — уровни от выхода системы
+        выглядят как живой микрофон и вводят в заблуждение.
+        """
         if self._stream is not None:
             return
+        dev = self._device
+        if dev is None:
+            # Ввод по умолчанию; при отсутствии — первое настоящее
+            # устройство ввода (подключение микрофона после старта
+            # не всегда меняет устройство по умолчанию)
+            try:
+                dev = sd.query_devices(kind='input')['index']
+            except Exception:
+                devices = self.input_devices()
+                if not devices:
+                    raise RuntimeError(
+                        'в системе нет ни одного устройства ввода: '
+                        'подключите микрофон и нажмите «Обновить»')
+                dev = devices[0][0]
+                print(f'[MICTRG] ввод по умолчанию не задан — '
+                      f'использую первое устройство: '
+                      f'«{devices[0][1]}» (#{dev})')
+        info = sd.query_devices(int(dev))
+        if int(info.get('max_input_channels', 0)) <= 0:
+            raise RuntimeError(
+                f'«{info["name"]}» не является устройством ввода')
+        self.device_name = str(info['name'])
+        if any(h in self.device_name.lower() for h in self.LOOPBACK_HINTS):
+            print(f'[MICTRG] предупреждение: устройство ввода — '
+                  f'«{self.device_name}». Это микс ВЫХОДА системы, '
+                  'не микрофон: уровни будут от того, что играет выход.')
         self._stream = sd.InputStream(
+            device=int(dev),
             samplerate=self.samplerate, blocksize=self.blocksize,
             channels=1, dtype='float32', callback=self._on_audio)
         self._stream.start()

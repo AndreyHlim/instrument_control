@@ -7,18 +7,18 @@
 анализатора. Правки ячеек таблицы звуков пишутся в данные активного
 носителя.
 """
+import json
 import math
 import os
 import time
-import json
 from datetime import datetime
 
-from pyqtgraph.exporters import ImageExporter
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
                              QTableWidgetItem)
+from pyqtgraph.exporters import ImageExporter
 
 from constants import TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
 from function import resource_path
@@ -1019,7 +1019,7 @@ class Method3MeasMixin:
             'Остановить прогон измерений' if locked
             else 'Запуск измерения по списку')
         for name in ('tb_trig_freq', 'tb_trig_thr', 'but_trig_check',
-                     'check_acoustic_trig'):
+                     'check_acoustic_trig', 'but_trig_refresh'):
             w = getattr(self, name, None)
             if w is not None:
                 w.setEnabled(not locked)
