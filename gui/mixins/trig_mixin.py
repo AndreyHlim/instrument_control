@@ -43,6 +43,7 @@ class TrigMixin:
         self.bar_trig_level.setRange(0, 100)
         self.bar_trig_level.setTextVisible(False)
         self.bar_trig_level.setToolTip('Уровень бина триггерной частоты')
+        self.bar_trig_level.setStyleSheet(Style.MIC_LVL_BAR)
         self.lbl_trig_status = QLabel('Микрофон: …')
         # Метка не должна раздувать панель под длинное имя устройства:
         # ширину берёт из раскладки, длинный текст переносится,
@@ -51,6 +52,12 @@ class TrigMixin:
         self.lbl_trig_status.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_trig_status.setMinimumWidth(0)
+        self.but_trig_fire = QPushButton('Trigger')
+        self.but_trig_fire.setStyleSheet(Style.H_20)
+        self.but_trig_fire.setToolTip(
+            'Принудительно сообщить автомату прогона, что сигнал '
+            'триггера получен — эквивалент акустического сигнала')
+        self.but_trig_fire.clicked.connect(self.on_trig_fire)
         self.but_trig_refresh = QPushButton()
         self.but_trig_refresh.setIcon(QIcon('gui/icons/refresh.png'))
         self.but_trig_refresh.setToolTip(
@@ -60,8 +67,9 @@ class TrigMixin:
         self.but_trig_refresh.setStyleSheet(Style.BUT_SQUARE)
         trig_row = QHBoxLayout()
         trig_row.setContentsMargins(0, 0, 0, 0)
-        trig_row.setSpacing(4)
+        trig_row.setSpacing(2)
         trig_row.addWidget(self.bar_trig_level, 1)   # полоса тянется
+        trig_row.addWidget(self.but_trig_fire)
         trig_row.addWidget(self.but_trig_refresh)
         self.sec_trig.add_row_layout('Уровень', trig_row)
 
@@ -265,3 +273,24 @@ class TrigMixin:
         """Короткое имя устройства для статуса: до скобки или порезано."""
         base = name.split(' (', 1)[0]
         return base if len(base) <= 28 else base[:27] + '…'
+
+    def on_trig_fire(self) -> None:
+        """«Trigger»: программная подача сигнала триггера.
+
+        Тот же путь, что у реального акустического сигнала: событие
+        проходит фильтр фаз в _m3_snd_on_trigger — вне триггер-режима
+        и вне фаз накопления (подготовка, центровка) сигнал игнорируется,
+        в фазе накопления делает ровно то, что сделал бы звук: стартует
+        накопление или завершает текущую фазу. Вне прогона нажать можно,
+        но прогоню это просто проглотит.
+        """
+        seq = getattr(self, '_m3_snd_seq', None)
+        if seq is None:
+            print('[TRIG] Trigger: прогон не запущен — сигнал не нужен')
+            return
+        phase = seq.get('phase')
+        if phase in ('sweep_off', 'sweep_on'):
+            print(f'[TRIG] Trigger: программный сигнал в фазе {phase}')
+        else:
+            print(f'[TRIG] Trigger: фаза {phase} — сигнал проигнорирован')
+        self._m3_snd_on_trigger()

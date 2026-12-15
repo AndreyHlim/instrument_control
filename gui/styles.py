@@ -503,6 +503,8 @@ class Style(StrEnum):
         "}"
     )
 
+    MIC_LVL_BAR = "min-height: 20px;max-height: 20px;"
+
     # Чекбоксы секционных схем (дефолт из _create_single_widget):
     # прозрачный фон, высота 18 px — вровень с метками LBL_ROW и
     # спинбоксами; выключенный — тусклый текст без фона.
