@@ -24,6 +24,8 @@ from constants import TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
 from function import resource_path
 from gui.mixins.methods.method3 import _M3_TITLE
 from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
+from gui.styles import plot_export_color
+
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 # --- автомат измерений по списку -------------------------------------------
@@ -1284,14 +1286,21 @@ class Method3MeasMixin:
         try:
             out_dir = os.path.join(self.work_dir(), 'M3_sound')
             os.makedirs(out_dir, exist_ok=True)
-            # PNG: снимок графика вместе с сетками-областями,
-            # фиксированный размер 1200x800
+
+            # PNG: полотно 'transparent' уходит в файл альфа-каналом —
+            # просмотрщик рисует поверх свою подложку. На время экспорта
+            # фон полотна — непрозрачный цвет темы, после — прежняя кисть
             shots = os.path.join(out_dir, 'ScreenShots')
             os.makedirs(shots, exist_ok=True)
+            brush = self.plotWidget.backgroundBrush()
+            self.plotWidget.setBackground(plot_export_color(), update=False)
             ex = ImageExporter(self.plotWidget.plotItem)
             ex.parameters()['width'] = 1200
             ex.parameters()['height'] = 800
-            ex.export(os.path.join(shots, name + '.png'))
+            try:
+                ex.export(os.path.join(shots, name + '.png'))
+            finally:
+                self.plotWidget.setBackground(brush)
             # JSON: запись измерения с приборными параметрами
             row = self._m3_carrier_data[
                 seq['carriers'][seq['si']]][seq['si']]

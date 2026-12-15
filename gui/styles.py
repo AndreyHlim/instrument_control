@@ -183,6 +183,23 @@ def plot_background_color():
     return QColor(Style.PLOT_BACKGROUND)
 
 
+def plot_export_color():
+    """Непрозрачный цвет фона полотна для экспорта PNG.
+
+    'transparent' на экране — окно под полотном, но в файле альфа-канал
+    подставляет подложку просмотрщика. Для экспорта берём цвет окна
+    текущей темы; 'palette' — цвет из системной палитры.
+    """
+    from PyQt6.QtGui import QColor, QPalette
+    from PyQt6.QtWidgets import QApplication
+    if Style.PLOT_BACKGROUND == 'palette':
+        return QApplication.instance().palette().color(
+            QPalette.ColorRole.Window)
+    if Style.PLOT_BACKGROUND == 'transparent':
+        return QColor(WINDOW_BG)
+    return QColor(Style.PLOT_BACKGROUND)
+
+
 # --- Шевроны секций: SVG-стрелки генерируются во временную папку ----------
 
 def _make_arrow_svg(name: str, d: str, w: int, h: int) -> str:
