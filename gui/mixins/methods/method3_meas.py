@@ -372,6 +372,11 @@ class Method3MeasMixin:
         else:
             seq['bf'] = None
         self._m3_snd_write_cell(2, value)
+        if getattr(self, '_m3_snd_trig', False):
+            # Триггер-режим: звук даёт внешний источник, НЧ программы
+            # остаётся выключенным — пакет 'on' начинается сразу
+            self._m3_snd_start_packet('on', seq)
+            return
         self._m3_snd_audio_output(True)   # шаг 11 протокола
         QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
                           lambda s=seq: self._m3_snd_start_packet('on', s))
@@ -472,15 +477,16 @@ class Method3MeasMixin:
             self._m3_snd_trace(1, TRACE_ON)
             trc = 1
         self._m3_snd_trace_acc(trc, 'Средний')
-        self._acc_entries()[trc]['kind'] = 'aver'
         self._acc_clear(trc)
+        self._acc_entries()[trc]['kind'] = \
+            'aver' if phase == 'off' else 'max'
         self._m3_acc_prog.start(_M3_SND_SWEEPS)
         if getattr(self, '_m3_snd_trig', False):
             # Триггер-режим: развёртки идут потоком batch:1, фазу
             # завершает внешний сигнал (см. _m3_snd_on_trigger)
             seq['trig_end'] = False
             if phase == 'off':
-                seq['trig_on'] = not seq.pop('first', False)
+                seq['trig_on'] = not seq.get('first', False)
             else:
                 seq['trig_on'] = True
             self._m3_snd_batch(1)
@@ -562,7 +568,11 @@ class Method3MeasMixin:
         if not seq.get('trig_on'):
             # Стартовый сигнал: буфер чист, накопление начато
             seq['trig_on'] = True
-            self._acc_clear(2 if seq['phase'] == 'sweep_off' else 1)
+            seq['first'] = False
+            trc = 2 if seq['phase'] == 'sweep_off' else 1
+            self._acc_clear(trc)
+            self._acc_entries()[trc]['kind'] = \
+                'aver' if seq['phase'] == 'sweep_off' else 'max'
             return
         if not seq.get('trig_end'):
             # Конечный сигнал: больше развёрток не посылаем — их
