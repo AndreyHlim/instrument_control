@@ -395,6 +395,8 @@ class Method3GuiMixin:
         self._m3_sounds_list.itemDoubleClicked.connect(
             self._m3_snd_list_double_clicked)
         lv.addWidget(self._m3_sounds_list)
+        self._m3_sounds_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
 
         right = QWidget()
         rv = QVBoxLayout(right)
@@ -447,6 +449,7 @@ class Method3GuiMixin:
             ('m3_snd_n_acc', 'Вид накопления пакета «звук выключен» (N)'),
             ('m3_snd_n_count', 'Развёрток в пакете «звук выключен» (N)'),
             ('m3_snd_play', 'Запуск измерения по списку'),
+            ('m3_snd_select', 'Измерять только выделенные в списке частоты'),
         ):
             w[key].setToolTip(tip)
         self.m3_criterion = w['m3_criterion']

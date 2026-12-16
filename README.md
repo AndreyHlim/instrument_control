@@ -13,7 +13,7 @@
 
 
 команда для сборки в exe файл:
-pyinstaller --onefile --windowed --name Палитра_СИ \
+pyinstaller --onefile --windowed --name "Палитра СИ" \
   --clean \
   --distpath build/dist \
   --workpath build/work \

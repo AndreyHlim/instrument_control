@@ -13,6 +13,8 @@ SECTION_M3_MID и SECTION_M3_BOTTOM. SECTION_M3_BOTTOM — заголовок
 
 from constants import TRACE_ACC
 from gui.styles import Style
+from gui.mixins.methods.settings import METHOD3
+
 
 SECTION_M3 = [
     {
@@ -233,6 +235,16 @@ SECTION_M3_SND = [
                 'text': 'Запуск измерения',
                 'style': Style.H_20,
                 'span': 2,
+            },
+            {
+                'type': 'checkbox',
+                'key': 'm3_snd_select',
+                'text': 'Select',
+            },
+            {
+                'type': 'checkbox',
+                'key': 'm3_snd_type',
+                'text': METHOD3['type'],
             },
             {'type': 'spacer'},
         ],
