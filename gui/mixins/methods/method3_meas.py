@@ -1532,12 +1532,9 @@ class Method3MeasMixin:
             return None
 
         try:
-            g = calibration.Gant_dB(int(round(f_nom)))
-            if isinstance(g, (list, tuple)):
-                g = g[0] if len(g) else 1
-            g_txt = str(g).replace('.', ',')
+            g_prd, g_prm = calibration.Gant_dB(int(round(f_nom)))
         except Exception:
-            g_txt = '1'
+            g_prd, g_prm = '1', '1'
         try:
             type_m3_meas = self.sec_method_3.widgets['m3_snd_type'].isChecked()
             Kai = list(calibration.Lm_dB(mode=type_m3_meas))
@@ -1564,8 +1561,8 @@ class Method3MeasMixin:
             with open(path, 'w', encoding='utf-8') as file:
                 file.write('name\nfirma\nmodel\nser_num\n')
                 file.write(f'{f_nom:g}\n\n0\n')
-                file.write(g_txt + '\n')
-                file.write(g_txt + '\n')
+                file.write(g_prd + '\n')
+                file.write(g_prm + '\n')
                 file.write(f'{self.rf_level.value()}\n\n')
                 for res in lines:
                     file.write(res.replace('.', ','))
