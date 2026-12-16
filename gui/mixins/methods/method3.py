@@ -41,7 +41,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
 
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
-from gui.controls.methods.method_3 import SECTION_M3_BOTTOM, SECTION_M3_MID
+from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM, SECTION_M3_MID,
+                                           SECTION_M3_SND)
 from gui.mixins.methods.settings import METHOD3, NAMES_METHODS
 from gui.styles import M1_ROW_H, M2_HDR_H, Style
 
@@ -140,6 +141,7 @@ class Method3GuiMixin:
 
         self.sec_method_3.add_inputs(SECTION_M3_BOTTOM)
         self.sec_method_3.add_row_layout('', self._m3_build_sounds_row())
+        self.sec_method_3.add_inputs(SECTION_M3_SND)
 
         self._m3_wire_controls()
         self._m3_seq_stop = False   # флаг прерывания скана
@@ -275,7 +277,7 @@ class Method3GuiMixin:
         vh.setMinimumSectionSize(M1_ROW_H)
         vh.setDefaultSectionSize(M1_ROW_H)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        t.setMinimumHeight(150)
+        t.setMinimumHeight(50)
         t.setSizePolicy(QSizePolicy.Policy.Expanding,
                         QSizePolicy.Policy.Expanding)
         t.cellDoubleClicked.connect(self._m3_res_double_clicked)
@@ -345,6 +347,8 @@ class Method3GuiMixin:
         t.setFixedHeight(max(64, M2_HDR_H + 2))
         t.itemChanged.connect(self._m3_sounds_item_changed)
         t.itemSelectionChanged.connect(self._m3_sounds_selection_changed)
+        self._m3_sounds_table.cellDoubleClicked.connect(
+            self._m3_sounds_double_clicked)
 
     def _m3_build_sounds_row(self) -> QWidget:
         """Строка «список + таблица» блока «Результаты измерений».
@@ -372,8 +376,6 @@ class Method3GuiMixin:
              self._m3_snd_save_clicked, '_m3_snd_btn_save'),
             ('gui/icons/clear.png', 'Очистить список частот',
              self._m3_snd_clear_clicked, '_m3_snd_btn_clear'),
-            ('gui/icons/play.png', 'Запуск измерения по списку',
-             self._m3_snd_play_clicked, '_m3_snd_btn_play'),
         ):
             b = QPushButton()
             b.setStyleSheet(Style.BUT_SQUARE)
@@ -440,9 +442,18 @@ class Method3GuiMixin:
             ('m3_to_meas', 'Перенести результаты в измерения'),
             ('m3_filter_criterion', 'Показывать только сигналы выше критерия'),
             ('m3_merge_wide', 'Объединять соседние широкие сигналы'),
+            ('m3_snd_s_acc', 'Вид накопления пакета «звук включён» (S)'),
+            ('m3_snd_s_count', 'Развёрток в пакете «звук включён» (S)'),
+            ('m3_snd_n_acc', 'Вид накопления пакета «звук выключен» (N)'),
+            ('m3_snd_n_count', 'Развёрток в пакете «звук выключен» (N)'),
+            ('m3_snd_play', 'Запуск измерения по списку'),
         ):
             w[key].setToolTip(tip)
         self.m3_criterion = w['m3_criterion']
+        w['m3_snd_s_acc'].setCurrentText('Максимум')
+        w['m3_snd_n_acc'].setCurrentText('Средний')
+        self._m3_snd_btn_play = w['m3_snd_play']
+        w['m3_snd_play'].clicked.connect(self._m3_snd_play_clicked)
         self.m3_criterion.valueChanged.connect(self._m3_criterion_changed)
         w['m3_scan_start'].clicked.connect(self._m3_scan_start_clicked)
         w['m3_scan_stop'].clicked.connect(self._m3_scan_stop_clicked)

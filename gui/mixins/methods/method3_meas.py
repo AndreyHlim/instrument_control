@@ -15,17 +15,14 @@ from datetime import datetime
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
                              QTableWidgetItem)
 from pyqtgraph.exporters import ImageExporter
 
 from constants import TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
-from function import resource_path
 from gui.mixins.methods.method3 import _M3_TITLE
 from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
 from gui.styles import plot_export_color
-
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 # --- автомат измерений по списку -------------------------------------------
@@ -35,6 +32,7 @@ _M3_SND_AUD_ON_WAIT_MS = 1200  # выдержка после ВКЛЮЧЕНИЯ 
 _M3_SND_STALL_MS = 5000     # watchdog: кадры не приходят дольше — стоп
 _M3_SND_CORE_FRAC = 0.30
 _M3_SND_SETTLE_MS = 500  # выдержка после set_cf перед контрольной развёрткой
+_M3_SND_ACC_RU = {'Максимум': 'max', 'Минимум': 'min', 'Средний': 'aver'}
 
 
 class Method3MeasMixin:
@@ -206,11 +204,10 @@ class Method3MeasMixin:
         ВЧ — на номинал через штатный обработчик rf_freq. Далее по каждой
         строке таблицы звуков: спан анализатора — 5·F, частота звука —
         в tb_freq_sin (герцы), повторная центровка по пику. Сначала
-        пакет Трассы 2 (звук выключен): среднее ядра полосы 4·RBW —
-        в третий столбец; затем пакет Трассы 1 (звук включён): максимум
-        ядра той же полосы — во второй. Усреднение ведёт прибор
-        («Средний» на измеряемой трассе), кадры фаз — только по явным
-        развёрткам sweep_batch.
+        пакет Трассы 2 (звук выключен): агрегат по настройке N/S полосы 4·RBW —
+        в третий столбец; затем пакет Трассы 1 (звук включён): агрегат
+        по настройке N/S ядра той же полосы — во второй.
+        Кадры фаз — только по явным развёрткам sweep_batch.
         """
         if self._m3_snd_seq is not None:
             self._m3_snd_stop_clicked()
@@ -232,10 +229,6 @@ class Method3MeasMixin:
                 self, _M3_TITLE,
                 'Подключите генератор ВЧ — и повторите запуск.')
             return
-        if not getattr(self, '_rfgen_out_on', False):
-            # Шаг 0 ТЗ: генерация включается автоматически — важно
-            # только, чтобы генератор был подключён
-            self.on_rfgen_output_changed(True)
 
         # RBW: полоса 4·RBW и ядро 30 % считаются по ней — тот же
         # источник, что у _m3_point_delta скана
@@ -271,6 +264,15 @@ class Method3MeasMixin:
         if ans != QMessageBox.StandardButton.Yes:
             return
 
+        if not getattr(self, '_rfgen_out_on', False):
+            # Шаг 0 ТЗ: генерация включается автоматически — как клик
+            # по кнопке: clicked от программного setChecked не срабатывает,
+            # визуал ставим руками, обработчик зовём явно
+            self.but_rfgen_out.setChecked(True)
+            self.on_rfgen_output_changed(True)
+            if not getattr(self, '_rfgen_out_on', False):
+                return
+
         # НЧ: прогон полностью владеет звуком. Звучавший до прогона
         # сигнал гасится и восстанавливается по завершении
         self._m3_singen_restore = self._singen_playing
@@ -294,6 +296,11 @@ class Method3MeasMixin:
 
         self._results_expand()
 
+        # Настройки пакетов: S — «звук включён», N — «звук выключен»
+        w = self.sec_method_3.widgets
+        s_kind = _M3_SND_ACC_RU[w['m3_snd_s_acc'].currentText()]
+        n_kind = _M3_SND_ACC_RU[w['m3_snd_n_acc'].currentText()]
+
         seq = {
             'carriers': list(self._m3_carriers),
             'ci': 0, 'si': 0,
@@ -310,7 +317,10 @@ class Method3MeasMixin:
                           for t in (1, 2)},
             'first': True,
             'cur_span_hz': self._m3_snd_span_restore,
+            's_kind': s_kind, 's_n': int(w['m3_snd_s_count'].value()),
+            'n_kind': n_kind, 'n_n': int(w['m3_snd_n_count'].value()),
         }
+
         self._m3_snd_seq = seq
         self._send_cmd('trace_acc_set:Clear Write')
 
@@ -360,7 +370,7 @@ class Method3MeasMixin:
         self._trace_worker.send_command('sweep_batch:1')
 
     def _m3_snd_read_off(self) -> None:
-        """Шаги 10–11: Hold трассы 2, среднее ядра — в третий столбец."""
+        """Шаги 10–11: Hold трассы 2, агрегат по настройке N/S"""
         seq = self._m3_snd_seq
         seq['phase'] = 'pause_off'
         seq['stamp'] = time.monotonic()
@@ -451,12 +461,12 @@ class Method3MeasMixin:
         self._m3_snd_sweep1()   # шаг 6.3 ТЗ
 
     def _m3_snd_start_packet(self, phase: str, seq: dict) -> None:
-        """Пакет накопления строки: 10 развёрток, усреднение — буфером.
+        """Пакет накопления строки: N развёрток, агрегат — буфером.
 
-        'off' — Трасса 2 (звук выключен), 'on' — Трасса 1 (включён).
-        Вид буфера — 'aver' (шаги 8/12 протокола: trc_X_acc «Средний»),
-        буфер чистится перед пакетом; прибор — Clear Write, он каждую
-        развёртку перезаписывает трассу. done пачки — Hold и чтение.
+        'off' — Трасса 2 (звук выключен), настройки N; 'on' — Трасса 1
+        (включён), настройки S: вид накопления и число развёрток —
+        из строк настроек под таблицей. Буфер чистится перед пакетом;
+        прибор — Clear Write. done пачки — Hold и чтение.
         """
         if seq is None or seq is not self._m3_snd_seq:
             return
@@ -468,6 +478,10 @@ class Method3MeasMixin:
             return
         seq['stamp'] = time.monotonic()
         self._m3_snd_set_single()
+        kind, n_sw = (
+            (seq.get('n_kind', 'aver'), seq.get('n_n', _M3_SND_SWEEPS))
+            if phase == 'off'
+            else (seq.get('s_kind', 'max'), seq.get('s_n', _M3_SND_SWEEPS)))
         if phase == 'off':
             seq['phase'] = 'sweep_off'
             self._m3_snd_trace(1, TRACE_OFF)
@@ -478,11 +492,10 @@ class Method3MeasMixin:
             self._m3_snd_trace(2, TRACE_HOLD)
             self._m3_snd_trace(1, TRACE_ON)
             trc = 1
-        self._m3_snd_trace_acc(trc, 'Средний')
+        self._m3_snd_set_acc_combo(trc, kind)
         self._acc_clear(trc)
-        self._acc_entries()[trc]['kind'] = \
-            'aver' if phase == 'off' else 'max'
-        self._m3_acc_prog.start(_M3_SND_SWEEPS)
+        self._acc_entries()[trc]['kind'] = kind
+        self._m3_acc_prog.start(n_sw)
         if getattr(self, '_m3_snd_trig', False):
             # Триггер-режим: развёртки идут потоком batch:1, фазу
             # завершает внешний сигнал (см. _m3_snd_on_trigger)
@@ -493,11 +506,12 @@ class Method3MeasMixin:
                 seq['trig_on'] = True
             self._m3_snd_batch(1)
             return
-        self._m3_snd_batch(_M3_SND_SWEEPS)
+        self._m3_snd_batch(n_sw)
 
     def _m3_snd_batch(self, n: int) -> None:
         """Пакет развёрток; done одной пачки завершает её."""
         seq = self._m3_snd_seq
+        n = int(n)
         seq['outstanding'] = seq.get('outstanding', 0) + 1
         seq['fresh'] = n
         self._trace_worker.send_command(f'sweep_batch:{n}')
@@ -532,7 +546,7 @@ class Method3MeasMixin:
             self._m3_snd_read_on()
 
     def _m3_snd_read_on(self) -> None:
-        """Шаги 14–16: Hold трассы 1, максимум ядра — во второй столбец."""
+        """Шаги 14–16: Hold трассы 1, агрегат по настройке N/S"""
         seq = self._m3_snd_seq
         seq['phase'] = 'pause_on'
         seq['stamp'] = time.monotonic()
@@ -571,10 +585,12 @@ class Method3MeasMixin:
             # Стартовый сигнал: буфер чист, накопление начато
             seq['trig_on'] = True
             seq['first'] = False
-            trc = 2 if seq['phase'] == 'sweep_off' else 1
+            if seq['phase'] == 'sweep_off':
+                trc, kind = 2, seq.get('n_kind', 'aver')
+            else:
+                trc, kind = 1, seq.get('s_kind', 'max')
             self._acc_clear(trc)
-            self._acc_entries()[trc]['kind'] = \
-                'aver' if seq['phase'] == 'sweep_off' else 'max'
+            self._acc_entries()[trc]['kind'] = kind
             return
         if not seq.get('trig_end'):
             # Конечный сигнал: больше развёрток не посылаем — их
@@ -869,7 +885,7 @@ class Method3MeasMixin:
             if best is None:
                 return float('nan')
             seq['side'] = best[2]
-            return float(best[0].mean())
+            return self._m3_snd_agg(best[0], seq.get('n_kind', 'aver'))
         # Фаза 'on': та же полоса (та же сторона), что выбрала off
         sign = seq.get('side')
         res = band_core(sign) if sign is not None else None
@@ -880,22 +896,26 @@ class Method3MeasMixin:
                     break
         if res is None:
             return float('nan')
-        return res[1]
+        return self._m3_snd_agg(res[0], seq.get('s_kind', 'max'))
 
     def _m3_snd_write_cell(self, col: int, value: float) -> None:
         """Записать один результат: в данные носителя и ячейку таблицы.
 
         col: 1 — второй столбец (звук включён), 2 — третий (выключен).
-        Запись под глушителем: itemChanged не должен трактовать её как
+        Значение округляется до 0,01 дБ сразу при записи — память,
+        таблица и JSON получают одну и ту же величину. Запись под
+        глушителем: itemChanged не должен трактовать её как
         пользовательскую правку. NaN/None — пустая ячейка.
         """
         seq = self._m3_snd_seq
         f_nom = seq['carriers'][seq['ci']]
+        if value is not None and value == value:   # не NaN
+            value = round(value, 2)
         self._m3_carrier_data[f_nom][seq['si']][col - 1] = value
         t = self._m3_sounds_table
         if 0 <= seq['si'] < t.rowCount():
             self._m3_suppress = True
-            txt = '' if value is None or value != value else f'{value:.1f}'
+            txt = '' if value is None or value != value else f'{value:.2f}'
             it = t.item(seq['si'], col)
             if it is None:
                 it = QTableWidgetItem()
@@ -1025,16 +1045,25 @@ class Method3MeasMixin:
         self._m3_snd_btn_save.setEnabled(not locked)
         self._m3_snd_btn_clear.setEnabled(not locked)
         self.but_sound_on.setEnabled(not locked)
-        self._m3_snd_btn_play.setIcon(QIcon(resource_path(
-            'gui/icons/stop.png' if locked else 'gui/icons/play.png')))
+        self._m3_snd_btn_play.setText(
+            'Стоп' if locked else 'Запуск измерения')
+        for name in ('m3_snd_s_acc', 'm3_snd_s_count',
+                     'm3_snd_n_acc', 'm3_snd_n_count'):
+            w = self.sec_method_3.widgets.get(name)
+            if w is not None:
+                w.setEnabled(not locked)
+        # self._m3_snd_btn_play.setIcon(QIcon(resource_path(
+        #     'gui/icons/stop.png' if locked else 'gui/icons/play.png')))
         self._m3_snd_btn_play.setToolTip(
             'Остановить прогон измерений' if locked
             else 'Запуск измерения по списку')
         for name in ('tb_trig_freq', 'tb_trig_thr', 'but_trig_check',
-                     'check_acoustic_trig', 'but_trig_refresh'):
+                     'check_acoustic_trig', 'but_trig_refresh',
+                     'but_rfgen_out'):
             w = getattr(self, name, None)
-            if w is not None:
-                w.setEnabled(not locked)
+            if name == 'but_rfgen_out' and self._rfgen is None:
+                continue   # генератор отключён — кнопка остаётся гаснутой
+            w.setEnabled(not locked)
 
     def _m3_snd_audio_freq(self, hz: float) -> None:
         """Частота звука — в поле tb_freq_sin: сигнал поля ведёт
@@ -1209,8 +1238,10 @@ class Method3MeasMixin:
         row, col = item.row(), item.column()
         if col == 0 or row >= len(self._m3_sounds):
             return
-        self._m3_carrier_data[self._m3_active_carrier][row][col - 1] = \
-            self._m3_parse_cell(item)
+        v = self._m3_parse_cell(item)
+        if v is not None:
+            v = round(v, 2)
+        self._m3_carrier_data[self._m3_active_carrier][row][col - 1] = v
 
     def _m3_sounds_selection_changed(self) -> None:
         """Выделенная строка звуков → частота в tb_freq_sin.
@@ -1247,7 +1278,8 @@ class Method3MeasMixin:
             st.setItem(r, 0, it)
             for c in (1, 2):
                 v = rows[r][c - 1] if rows is not None else None
-                e = QTableWidgetItem('' if v is None else str(v))
+                txt = '' if v is None or v != v else f'{v:.2f}'
+                e = QTableWidgetItem(txt)
                 e.setTextAlignment(_CENTER)
                 st.setItem(r, c, e)
         self._m3_suppress = False
@@ -1268,32 +1300,30 @@ class Method3MeasMixin:
         self._m3_fill_sounds_table(self._m3_active_carrier)
 
     def _m3_snd_snapshot(self) -> None:
-        """Сохранить PNG графика и JSON записи текущей строки.
+        """Сохранить PNG графика и JSON снимка текущей строки.
 
         Вызывается в _m3_snd_read_on: трасса 1 в Hold (измерение «вкл»),
-        трасса 2 в Hold («выкл») — на графике обе кривые. PNG — в
-        'M3_sound/ScreenShots', JSON — в 'M3_sound', имена
-        '<носитель МГц> MHz_<звук Гц> Hz.<расширение>' — частоты целыми,
-        оба файла перезаписываются свежим прогоном. Размер PNG
-        фиксированный 1200×800. JSON пишется целиком, без дополнения
-        существующего. Ошибка сохранения не роняет прогон — печатается
-        в консоль, измерение продолжается.
+        трасса 2 в Hold («выкл») — на графике обе кривые. Оба файла —
+        в 'M3_sound/ScreenShots', имена '<носитель МГц> MHz_<звук Гц>
+        Hz.<расширение>' — частоты целыми, оба перезаписываются свежим
+        прогоном. Размер PNG фиксированный 1200×800. JSON — полный
+        снимок экрана (читается _load_screen_file) плюс поля метода 3.
+        Ошибка сохранения не роняет прогон — печатается в консоль,
+        измерение продолжается.
         """
         seq = self._m3_snd_seq
         f_nom = int(round(seq['carriers'][seq['ci']]))
         f_snd = int(round(self._m3_sounds[seq['si']]))
-        name = f'{f_nom} MHz_{f_snd} Hz'
+        name = self._m3_snd_shot_name(f_nom, f_snd)
         try:
-            out_dir = os.path.join(self.work_dir(), 'M3_sound')
-            os.makedirs(out_dir, exist_ok=True)
+            shots = os.path.join(self.work_dir(), 'M3_sound', 'ScreenShots')
+            os.makedirs(shots, exist_ok=True)
 
             # PNG: полотно 'transparent' уходит в файл альфа-каналом —
             # просмотрщик рисует поверх свою подложку. На время экспорта
             # фон полотна — непрозрачный цвет темы, после — прежняя кисть
-            shots = os.path.join(out_dir, 'ScreenShots')
-            os.makedirs(shots, exist_ok=True)
             brush = self.plotWidget.backgroundBrush()
-            self.plotWidget.setBackground(plot_export_color(), update=False)
+            self.plotWidget.setBackground(plot_export_color())
             ex = ImageExporter(self.plotWidget.plotItem)
             ex.parameters()['width'] = 1200
             ex.parameters()['height'] = 800
@@ -1301,22 +1331,24 @@ class Method3MeasMixin:
                 ex.export(os.path.join(shots, name + '.png'))
             finally:
                 self.plotWidget.setBackground(brush)
-            # JSON: запись измерения с приборными параметрами
+
+            # JSON: полный снимок экрана штатным конвейером экспорта
+            # + поля метода 3 (загрузчик их игнорирует, записи — нет)
             row = self._m3_carrier_data[
                 seq['carriers'][seq['si']]][seq['si']]
-            rec = {
-                'carrier_mhz': f_nom,
-                'cf_hz': seq.get('cf_hz'),
-                'sound_hz': f_snd,
-                'span_hz': seq.get('span_hz'),
-                'rbw_hz': seq.get('rbw_hz'),
-                'side': seq.get('side'),
-                'level_on_db': row[0],
-                'level_off_db': row[1],
-                'sweeps': _M3_SND_SWEEPS,
-                'saved': datetime.now().isoformat(timespec='seconds'),
-            }
-            with open(os.path.join(out_dir, name + '.json'),
+            rec = self._build_json_payload(self._collect_export_data())
+            rec['carrier_mhz'] = f_nom
+            rec['sound_hz'] = f_snd
+            rec['cf_hz'] = seq.get('cf_hz')
+            rec['side'] = seq.get('side')
+            rec['level_on_db'] = row[0]
+            rec['level_off_db'] = row[1]
+            rec['sweeps_s'] = seq.get('s_n', _M3_SND_SWEEPS)
+            rec['sweeps_n'] = seq.get('n_n', _M3_SND_SWEEPS)
+            rec['kind_s'] = seq.get('s_kind')
+            rec['kind_n'] = seq.get('n_kind')
+            rec['saved'] = datetime.now().isoformat(timespec='seconds')
+            with open(os.path.join(shots, name + '.json'),
                       'w', encoding='utf-8') as f:
                 json.dump(rec, f, ensure_ascii=False, indent=2)
         except Exception as e:
@@ -1345,3 +1377,57 @@ class Method3MeasMixin:
             return False
         width = float(bf[-1] - bf[0])
         return abs(width - expect) > 0.05 * expect
+
+    @staticmethod
+    def _m3_snd_shot_name(f_nom: float, f_snd: float) -> str:
+        """Имя пары файлов снимка: '<носитель МГц> MHz_<звук Гц> Hz'."""
+        return f'{int(round(f_nom))} MHz_{int(round(f_snd))} Hz'
+
+    def _m3_sounds_double_clicked(self, row: int, col: int) -> None:
+        """Двойной клик по частоте в таблице звуков: снимок — на полотно.
+
+        Загружает JSON-снимок активного носителя и кликнутой строки
+        звуков на основное полотно (_load_screen_file: трассы в Hold,
+        экран в паузе, прибору команд нет). Снимка нет — сообщение.
+        Вне сканирования (_m3_seq) и прогона измерений (_m3_snd_seq).
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        if col != 0 or not 0 <= row < len(self._m3_sounds):
+            return
+        f_nom = self._m3_active_carrier
+        if f_nom is None:
+            return
+        f_snd = self._m3_sounds[row]
+        path = os.path.join(self.work_dir(), 'M3_sound', 'ScreenShots',
+                            self._m3_snd_shot_name(f_nom, f_snd) + '.json')
+        if os.path.isfile(path):
+            self._load_screen_file(path)
+        else:
+            QMessageBox.information(
+                self, _M3_TITLE,
+                f'Снимок {os.path.basename(path)} не найден — '
+                'это измерение ещё не выполнялось.')
+
+    def _m3_snd_set_acc_combo(self, trc: int, kind: str) -> None:
+        """Текст комбобокса накопления трассы trc по коду вида kind.
+
+        Ищем среди элементов комбобокса текст с кодом kind (по
+        TRACE_ACC); такого элемента нет — комбобокс не трогаем:
+        легенда всё равно показывает вид по kind буфера.
+        """
+        combo = getattr(self, f'trc_{trc}_acc', None)
+        if combo is None:
+            return
+        txt = next((k for k, v in TRACE_ACC.items() if v == kind), None)
+        if txt is not None and combo.findText(txt) >= 0:
+            combo.setCurrentText(txt)
+
+    @staticmethod
+    def _m3_snd_agg(vals: np.ndarray, kind: str) -> float:
+        """Агрегат ядра полосы по виду накопления: max/min/aver."""
+        if kind == 'max':
+            return float(vals.max())
+        if kind == 'min':
+            return float(vals.min())
+        return float(vals.mean())

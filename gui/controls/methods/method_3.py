@@ -175,3 +175,66 @@ SECTION_M3_BOTTOM = [
         'style': Style.LBL_BOLD,
     },
 ]
+
+SECTION_M3_SND = [
+    {
+        'label': None,
+        'type': 'hbox',
+        'items': [
+            {'type': 'label', 'text': 'S: (sound)', 'span': 1},
+            {'type': 'label', 'text': 'Накопление:', 'span': 1},
+            {
+                'type': 'combo',
+                'key': 'm3_snd_s_acc',
+                'items': ['Максимум', 'Минимум', 'Средний'],
+                'style': Style.COMBO_BOX,
+                'span': 1,
+            },
+            {'type': 'label', 'text': 'кол-во:', 'align': 'right', 'span': 1},
+            {
+                'type': 'double',
+                'key': 'm3_snd_s_count',
+                'decimals': 0, 'min': 1, 'max': 20, 'step': 1, 'value': 10,
+                'style': Style.SPIN_BOX,
+                'span': 1,
+            },
+        ],
+    },
+    {
+        'label': None,
+        'type': 'hbox',
+        'items': [
+            {'type': 'label', 'text': 'N: (mute)', 'span': 1},
+            {'type': 'label', 'text': 'Накопление:', 'span': 1},
+            {
+                'type': 'combo',
+                'key': 'm3_snd_n_acc',
+                'items': ['Максимум', 'Минимум', 'Средний'],
+                'style': Style.COMBO_BOX,
+                'span': 1,
+            },
+            {'type': 'label', 'text': 'кол-во:', 'align': 'right', 'span': 1},
+            {
+                'type': 'double',
+                'key': 'm3_snd_n_count',
+                'decimals': 0, 'min': 1, 'max': 20, 'step': 1, 'value': 10,
+                'style': Style.SPIN_BOX,
+                'span': 1,
+            },
+        ],
+    },
+    {
+        'label': None,
+        'type': 'hbox',
+        'items': [
+            {
+                'type': 'button',
+                'key': 'm3_snd_play',
+                'text': 'Запуск измерения',
+                'style': Style.H_20,
+                'span': 2,
+            },
+            {'type': 'spacer'},
+        ],
+    },
+]

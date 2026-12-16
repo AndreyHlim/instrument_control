@@ -5,6 +5,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMessageBox, QProgressBar,
                              QPushButton, QSizePolicy)
 
+from function import resource_path
 from gui.styles import Style
 from instruments.mic_trigger import MicTrigger
 
@@ -59,7 +60,8 @@ class TrigMixin:
             'триггера получен — эквивалент акустического сигнала')
         self.but_trig_fire.clicked.connect(self.on_trig_fire)
         self.but_trig_refresh = QPushButton()
-        self.but_trig_refresh.setIcon(QIcon('gui/icons/refresh.png'))
+        self.but_trig_refresh.setIcon(
+            QIcon(resource_path('gui/icons/refresh.png')))
         self.but_trig_refresh.setToolTip(
             'Перезапустить поток микрофона — например, '
             'если устройство подключено после старта программы')
