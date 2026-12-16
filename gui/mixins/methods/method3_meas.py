@@ -26,7 +26,10 @@ from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
 from gui.styles import plot_export_color
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
-# --- автомат измерений по списку -------------------------------------------
+
+# ------------------------------------------------------------------
+# Константы метода 3: измерения по списку носителей
+# ------------------------------------------------------------------
 
 _M3_SND_SWEEPS = 10         # развёрток на пакет: усреднение ведёт прибор
 _M3_SND_AUD_ON_WAIT_MS = 1200  # выдержка после ВКЛЮЧЕНИЯ звука
@@ -39,6 +42,10 @@ _M3_SND_DIR = METHOD3['folder_name']   # папка метода
 
 class Method3MeasMixin:
     """Миксин: секция «Метод измерений 3» — измерения по списку."""
+
+    # ------------------------------------------------------------------
+    # Список носителей: редактирование и навигация
+    # ------------------------------------------------------------------
 
     def _m3_snd_delete_requested(self) -> None:
         """Delete в списке частот: удалить носитель и его данные.
@@ -107,6 +114,49 @@ class Method3MeasMixin:
         self._send_cmd(f'set_cf:{f_actual * 1e6:.0f}')
         self.on_rfgen_freq_changed(f_nom * 1e6)
 
+    def _m3_to_meas_clicked(self) -> None:
+        """«В измерения»: частота выделенной строки результатов —
+        новым носителем в список.
+
+        Нет выделения — сообщение; частота уже в списке — сообщение
+        об ошибке, дубликат не создаётся. Добавленный носитель
+        выделяется — таблица сразу показывает его результаты.
+        UserRole элемента — номинальная частота (текст столбца 0);
+        UserRole + 1 — фактический пик из UserRole таблицы (двойной
+        клик уводит анализатор на фактическую частоту, генератор —
+        на номинальную). Для носителей из файла фактической нет —
+        обе частоты совпадают.
+        """
+        if self._m3_snd_seq is not None:
+            return
+        rows = sorted({i.row() for i in self._m3_results.selectedIndexes()})
+        if len(rows) != 1:
+            QMessageBox.information(
+                self, _M3_TITLE,
+                'Выделите одну строку в результатах сканирования.')
+            return
+        it = self._m3_results.item(rows[0], 0)
+        freq = self._m3_parse_cell(it)
+        if freq is None:
+            return
+        if freq in self._m3_carriers:
+            QMessageBox.warning(
+                self, _M3_TITLE,
+                f'Частота {self._m1_fmt_mhz(freq)} МГц '
+                'уже есть в списке.')
+            return
+        self._m3_carriers.append(freq)
+        self._m3_carrier_data[freq] = [[None, None]
+                                       for _ in self._m3_sounds]
+        lst_item = QListWidgetItem(self._m1_fmt_mhz(freq))
+        lst_item.setData(Qt.ItemDataRole.UserRole, freq)
+        f_actual = it.data(Qt.ItemDataRole.UserRole) \
+            if it is not None else None
+        if f_actual is not None:
+            lst_item.setData(Qt.ItemDataRole.UserRole + 1, f_actual)
+        self._m3_sounds_list.addItem(lst_item)
+        self._m3_sounds_list.setCurrentRow(self._m3_sounds_list.count() - 1)
+
     @staticmethod
     def _m3_read_freq_file(path: str) -> list[float] | None:
         """Файл списка частот: одно число в строке (МГц).
@@ -153,48 +203,447 @@ class Method3MeasMixin:
                 return None
         return rows
 
-    def _m3_to_meas_clicked(self) -> None:
-        """«В измерения»: частота выделенной строки результатов —
-        новым носителем в список.
+    # ------------------------------------------------------------------
+    # Таблица звуков и список: отображение и правка
+    # ------------------------------------------------------------------
 
-        Нет выделения — сообщение; частота уже в списке — сообщение
-        об ошибке, дубликат не создаётся. Добавленный носитель
-        выделяется — таблица сразу показывает его результаты.
-        UserRole элемента — номинальная частота (текст столбца 0);
-        UserRole + 1 — фактический пик из UserRole таблицы (двойной
-        клик уводит анализатор на фактическую частоту, генератор —
-        на номинальную). Для носителей из файла фактической нет —
-        обе частоты совпадают.
+    def _m3_fill_sounds_table(self, carrier: float | None) -> None:
+        """Залить таблицу звуков активного носителя (или пустую).
+
+        Столбец 0 — шаблон METHOD3, нередактируемый: частота звука
+        едина для всех носителей. Столбцы 1–2 — данные носителя;
+        без носителя — пустые.
+        """
+        st = self._m3_sounds_table
+        self._m3_suppress = True
+        st.setRowCount(0)
+        rows = (self._m3_carrier_data.get(carrier)
+                if carrier is not None else None)
+        for r, f in enumerate(self._m3_sounds):
+            st.insertRow(r)
+            it = QTableWidgetItem(self._m1_fmt_mhz(f))
+            it.setTextAlignment(_CENTER)
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            st.setItem(r, 0, it)
+            for c in (1, 2):
+                v = rows[r][c - 1] if rows is not None else None
+                txt = '' if v is None or v != v else f'{v:.2f}'
+                e = QTableWidgetItem(txt)
+                e.setTextAlignment(_CENTER)
+                st.setItem(r, c, e)
+        self._m3_suppress = False
+
+    def _m3_list_selection_changed(self) -> None:
+        """Выделение строки списка: показать данные её носителя.
+
+        Вне прогона «Запуск» (замок _m3_snd_seq). Пустое выделение
+        (после очистки) — таблица показывает строки-звуки без значений.
         """
         if self._m3_snd_seq is not None:
             return
-        rows = sorted({i.row() for i in self._m3_results.selectedIndexes()})
-        if len(rows) != 1:
+        row = self._m3_sounds_list.currentRow()
+        if 0 <= row < len(self._m3_carriers):
+            self._m3_active_carrier = self._m3_carriers[row]
+        else:
+            self._m3_active_carrier = None
+        self._m3_fill_sounds_table(self._m3_active_carrier)
+
+    def _m3_sounds_selection_changed(self) -> None:
+        """Выделенная строка звуков → частота в tb_freq_sin.
+
+        Вне прогона, запущенного кнопкой «Запуск» (замок _m3_snd_seq).
+        """
+        if getattr(self, '_m3_snd_seq', None) is not None:
+            return
+        t = self._m3_sounds_table
+        row = t.currentRow()
+        if row < 0:
+            return
+        v = self._m3_parse_cell(t.item(row, 0))
+        if v is not None:
+            self.tb_freq_sin.setValue(v)
+
+    def _m3_sounds_item_changed(self, item) -> None:
+        """Правка ячейки измерений: записать в данные активного носителя.
+
+        Столбец 0 нередактируем (шаблон METHOD3). Без активного
+        носителя править нечего — ячейки и так пустые.
+        """
+        if self._m3_suppress or self._m3_active_carrier is None:
+            return
+        row, col = item.row(), item.column()
+        if col == 0 or row >= len(self._m3_sounds):
+            return
+        v = self._m3_parse_cell(item)
+        if v is not None:
+            v = round(v, 2)
+        self._m3_carrier_data[self._m3_active_carrier][row][col - 1] = v
+
+    # ------------------------------------------------------------------
+    # Файлы списка частот
+    # ------------------------------------------------------------------
+
+    def _m3_snd_open_clicked(self) -> None:
+        """Открыть txt со списком частот: заменить или дополнить список.
+
+        Если в списке уже есть частоты — диалог: «Заменить», «Добавить»
+        или «Отмена». Замена стирает носители и их данные измерений;
+        добавление вливает только новые частоты — дубликаты и файла,
+        и списка пропускаются. После замены активен первый носитель,
+        после добавления — первый из добавленных.
+        """
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Загрузка списка', self.work_dir(),
+            'Текст с разделителями (*.txt)')
+        if not path:
+            return
+        freqs = self._m3_read_freq_file(path)
+        if freqs is None:
+            return
+        if not freqs:
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                'В файле нет частот — список не изменён.')
+            return
+
+        replace = True
+        if self._m3_carriers:
+            box = QMessageBox(self)
+            box.setWindowTitle('Загрузка списка')
+            box.setText('В списке уже есть частоты. Заменить их '
+                        'частотами из файла или добавить к имеющимся?')
+            b_replace = box.addButton(
+                'Заменить', QMessageBox.ButtonRole.YesRole)
+            b_add = box.addButton(
+                'Добавить', QMessageBox.ButtonRole.NoRole)
+            box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_add:
+                replace = False
+            elif box.clickedButton() is not b_replace:
+                return   # «Отмена»: список не трогаем
+
+        self._m3_suppress = True
+        first_new_row = None
+        added: list[float] = []
+        skipped: list[float] = []
+        if replace:
+            self._m3_sounds_list.clear()
+            self._m3_carriers = []
+            self._m3_carrier_data = {}
+        for f in freqs:
+            if f in self._m3_carriers:
+                if f not in skipped:
+                    skipped.append(f)
+                continue
+            self._m3_carriers.append(f)
+            self._m3_carrier_data[f] = [[None, None]
+                                        for _ in self._m3_sounds]
+            lst_item = QListWidgetItem(self._m1_fmt_mhz(f))
+            lst_item.setData(Qt.ItemDataRole.UserRole, f)
+            self._m3_sounds_list.addItem(lst_item)
+            added.append(f)
+            if first_new_row is None:
+                first_new_row = self._m3_sounds_list.count() - 1
+        self._m3_suppress = False
+
+        if replace:
+            if self._m3_carriers:
+                self._m3_sounds_list.setCurrentRow(0)
+            else:
+                self._m3_active_carrier = None
+                self._m3_fill_sounds_table(None)
+        elif first_new_row is not None:
+            self._m3_sounds_list.setCurrentRow(first_new_row)
+
+        if skipped:
+            # Столбик частот — в порядке следования в файле,
+            # без повторов (в файле могут быть дублей и по две)
+            lines = '\n'.join(f'  {self._m1_fmt_mhz(f)}' for f in skipped)
+            head = ('Пропущены частоты, уже имеющиеся в списке:\n'
+                    if self._m3_carriers else
+                    'В файле нет частот:\n')
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                f'Новых частот добавлено: {len(added)}\n\n' + head + lines)
+        elif not added:
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                'В файле нет новых частот — все уже есть в списке.')
+        else:
+            QMessageBox.information(
+                self, 'Загрузка списка',
+                f'Новых частот добавлено: {len(added)}')
+
+    def _m3_snd_save_clicked(self) -> None:
+        """Сохранить список частот в txt: по одному на строку.
+
+        Частота — точное значение из UserRole элемента (полная точность,
+        без округления _m1_fmt_mhz); при отсутствии UserRole — текст
+        элемента (элементы, созданные старым кодом без UserRole).
+        Формат совпадает с _m3_read_freq_file — сохранённый список
+        загружается без потерь.
+        """
+        if self._m3_sounds_list.count() == 0:
+            QMessageBox.information(self, 'Сохранение списка',
+                                    'Список пуст — сохранять нечего.')
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Сохранение списка',
+            os.path.join(self.work_dir(), 'Список частот'),
+            'Текст с разделителями (*.txt)')
+        if not path:
+            return
+        if not path.lower().endswith('.txt'):
+            path += '.txt'
+        lines = []
+        for i in range(self._m3_sounds_list.count()):
+            it = self._m3_sounds_list.item(i)
+            v_full = it.data(Qt.ItemDataRole.UserRole)
+            lines.append(str(v_full) if v_full is not None else it.text())
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
+        except OSError as exc:
+            QMessageBox.warning(self, 'Сохранение списка',
+                                f'Файл не записан:\n{exc}')
+
+    def _m3_snd_clear_clicked(self) -> None:
+        """Очистить список носителей и удалить все результаты."""
+        if not self._m3_carriers:
+            return
+        if QMessageBox.question(
+                self, 'Очистка списка',
+                'Очистить список частот и удалить все результаты '
+                'измерений?') is not QMessageBox.StandardButton.Yes:
+            return
+        self._m3_suppress = True
+        self._m3_sounds_list.clear()
+        self._m3_suppress = False
+        self._m3_carriers = []
+        self._m3_carrier_data = {}
+        self._m3_active_carrier = None
+        self._m3_fill_sounds_table(None)
+
+    # ------------------------------------------------------------------
+    # Файлы результата измерений
+    # ------------------------------------------------------------------
+
+    def _m3_snd_save_freq_clicked(self) -> None:
+        """«Сохранить частоту»: файлы по выделенным носителям списка."""
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        rows = sorted(
+            {i.row() for i in self._m3_sounds_list.selectedIndexes()})
+        rows = [r for r in rows if 0 <= r < len(self._m3_carriers)]
+        if not rows:
+            QMessageBox.information(
+                self, 'Сохранение результатов',
+                'Выделите частоты в списке сигналов.')
+            return
+        self._m3_snd_save_results([self._m3_carriers[r] for r in rows])
+
+    def _m3_snd_save_all_clicked(self) -> None:
+        """«Сохранить все»: файлы по всем носителям списка."""
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        if not self._m3_carriers:
+            QMessageBox.information(
+                self, 'Сохранение результатов',
+                'Список частот пуст — сохранять нечего.')
+            return
+        self._m3_snd_save_results(list(self._m3_carriers))
+
+    def _m3_snd_save_results(self, freqs: list[float]) -> None:
+        """Записать файл результата для каждого носителя из freqs.
+
+        Носители с неполными измерениями (есть строки без обоих
+        значений) — файл целиком не пишется; их частоты собираются
+        для итогового сообщения вместе с носителями, чья запись
+        не удалась по другой причине.
+        """
+        saved = 0
+        skipped: list[float] = []
+        for f in freqs:
+            if self._m3_snd_write_result(f) is not None:
+                saved += 1
+            else:
+                skipped.append(f)
+        if not skipped:
+            QMessageBox.information(
+                self, 'Сохранение результатов',
+                f'Сохранено файлов: {saved}.')
+            return
+        freqs_txt = '\n'.join(
+            f'  {self._m1_fmt_mhz(f)}' for f in skipped)
+        msg = (f'Сохранены не все файлы: {len(skipped)} из '
+               f'{len(freqs)}.\nЧастоты без сохранения:\n{freqs_txt}\n\n'
+               'Причина: не по всем звукам есть измерения, '
+               'либо файл не записан.')
+        QMessageBox.information(self, 'Сохранение результатов', msg)
+
+    @staticmethod
+    def _m3_snd_result_ext() -> str:
+        """
+        Расширение файлов результата: из METHOD3,
+        при отсутствии — '.txt'."""
+        ext = METHOD3.get('extension_result', '.txt')
+        return ext if ext.startswith('.') else '.' + ext
+
+    def _m3_snd_write_result(self, f_nom: float) -> str | None:
+        """Записать файл результата носителя f_nom. Имя файла или None.
+
+        None — у носителя есть строки без обоих измерений: файл целиком
+        не записывается (данные неполны). Формат: шапка прибора (4
+        строки), номинальная частота и 0, две строки усиления антенны
+        Gant_dB (при сбое — 1), уровень генератора из rf_level, далее
+        по строкам таблицы звуков: линейное вычитание шума из сигнала
+        с округлением до 0,01 (сигнал не выше шума на значение критерия
+        — берётся шум) и коэффициент Kai из Lm_dB (при сбое —
+        единицы по числу строк). Десятичный разделитель — запятая.
+        """
+        data = self._m3_carrier_data.get(f_nom)
+        if data is None:
+            return None
+        # Полные измерения по всем строкам — обязательное условие файла
+        if any(on is None or off is None or on != on or off != off
+               for on, off in data):
+            return None
+
+        try:
+            g_prd, g_prm = calibration.Gant_dB(int(round(f_nom)))
+        except Exception:
+            g_prd, g_prm = '1', '1'
+        try:
+            type_m3_meas = self.sec_method_3.widgets['m3_snd_type'].isChecked()
+            Kai = list(calibration.Lm_dB(mode=type_m3_meas))
+        except Exception:
+            Kai = [1] * len(self._m3_sounds)
+
+        lines: list[str] = []
+        criteria = METHOD3.get('criteria', 0)
+        for r, (on, off) in enumerate(data):
+            if on-off > criteria:
+                v = round(10.0 * math.log10(
+                    10 ** (0.1 * on) - 10 ** (0.1 * off)),
+                    2
+                )
+            else:
+                v = off
+            lines.append(f'{v}\t{Kai[r]}\n')
+
+        path = os.path.join(
+            self.work_dir(), _M3_SND_DIR,
+            f'{f_nom:g} MHz' + self._m3_snd_result_ext())
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as file:
+                file.write('name\nfirma\nmodel\nser_num\n')
+                file.write(f'{f_nom:g}\n\n0\n')
+                file.write(g_prd + '\n')
+                file.write(g_prm + '\n')
+                file.write(f'{self.rf_level.value()}\n\n'.replace('.', ','))
+                for res in lines:
+                    file.write(res.replace('.', ','))
+        except OSError as exc:
+            QMessageBox.warning(self, 'Сохранение результатов',
+                                f'Файл не записан:\n{exc}')
+            return None
+        return path
+
+    # ------------------------------------------------------------------
+    # Снимки экрана (PNG + JSON)
+    # ------------------------------------------------------------------
+
+    def _m3_snd_snapshot(self) -> None:
+        """Сохранить PNG графика и JSON снимка текущей строки.
+
+        Вызывается в _m3_snd_read_on: трасса 1 в Hold (измерение «вкл»),
+        трасса 2 в Hold («выкл») — на графике обе кривые. Оба файла —
+        в '_M3_SND_DIR/ScreenShots', имена '<носитель МГц> MHz_<звук Гц>
+        Hz.<расширение>' — частоты целыми, оба перезаписываются свежим
+        прогоном. Размер PNG фиксированный 1200×800. JSON — полный
+        снимок экрана (читается _load_screen_file) плюс поля метода 3.
+        Ошибка сохранения не роняет прогон — печатается в консоль,
+        измерение продолжается.
+        """
+        seq = self._m3_snd_seq
+        f_nom = int(round(seq['carriers'][seq['ci']]))
+        f_snd = int(round(self._m3_sounds[seq['si']]))
+        name = self._m3_snd_shot_name(f_nom, f_snd)
+        try:
+            shots = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots')
+            os.makedirs(shots, exist_ok=True)
+
+            # PNG: полотно 'transparent' уходит в файл альфа-каналом —
+            # просмотрщик рисует поверх свою подложку. На время экспорта
+            # фон полотна — непрозрачный цвет темы, после — прежняя кисть
+            brush = self.plotWidget.backgroundBrush()
+            self.plotWidget.setBackground(plot_export_color())
+            ex = ImageExporter(self.plotWidget.plotItem)
+            ex.parameters()['width'] = 1200
+            ex.parameters()['height'] = 800
+            try:
+                ex.export(os.path.join(shots, name + '.png'))
+            finally:
+                self.plotWidget.setBackground(brush)
+
+            # JSON: полный снимок экрана штатным конвейером экспорта
+            # + поля метода 3 (загрузчик их игнорирует, записи — нет)
+            row = self._m3_carrier_data[
+                seq['carriers'][seq['ci']]][seq['si']]
+            rec = self._build_json_payload(self._collect_export_data())
+            rec['carrier_mhz'] = f_nom
+            rec['sound_hz'] = f_snd
+            rec['cf_hz'] = seq.get('cf_hz')
+            rec['side'] = seq.get('side')
+            rec['level_on_db'] = row[0]
+            rec['level_off_db'] = row[1]
+            rec['sweeps_s'] = seq.get('s_n', _M3_SND_SWEEPS)
+            rec['sweeps_n'] = seq.get('n_n', _M3_SND_SWEEPS)
+            rec['kind_s'] = seq.get('s_kind')
+            rec['kind_n'] = seq.get('n_kind')
+            rec['saved'] = datetime.now().isoformat(timespec='seconds')
+            with open(os.path.join(shots, name + '.json'),
+                      'w', encoding='utf-8') as f:
+                json.dump(rec, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f'[M3SND] snapshot не сохранён: {e}')
+
+    @staticmethod
+    def _m3_snd_shot_name(f_nom: float, f_snd: float) -> str:
+        """Имя пары файлов снимка: '<носитель МГц> MHz_<звук Гц> Hz'."""
+        return f'{int(round(f_nom))} MHz_{int(round(f_snd))} Hz'
+
+    def _m3_sounds_double_clicked(self, row: int, col: int) -> None:
+        """Двойной клик по частоте в таблице звуков: снимок — на полотно.
+
+        Загружает JSON-снимок активного носителя и кликнутой строки
+        звуков на основное полотно (_load_screen_file: трассы в Hold,
+        экран в паузе, прибору команд нет). Снимка нет — сообщение.
+        Вне сканирования (_m3_seq) и прогона измерений (_m3_snd_seq).
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        if col != 0 or not 0 <= row < len(self._m3_sounds):
+            return
+        f_nom = self._m3_active_carrier
+        if f_nom is None:
+            return
+        f_snd = self._m3_sounds[row]
+        path = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots',
+                            self._m3_snd_shot_name(f_nom, f_snd) + '.json')
+        if os.path.isfile(path):
+            self._load_screen_file(path)
+        else:
             QMessageBox.information(
                 self, _M3_TITLE,
-                'Выделите одну строку в результатах сканирования.')
-            return
-        it = self._m3_results.item(rows[0], 0)
-        freq = self._m3_parse_cell(it)
-        if freq is None:
-            return
-        if freq in self._m3_carriers:
-            QMessageBox.warning(
-                self, _M3_TITLE,
-                f'Частота {self._m1_fmt_mhz(freq)} МГц '
-                'уже есть в списке.')
-            return
-        self._m3_carriers.append(freq)
-        self._m3_carrier_data[freq] = [[None, None]
-                                       for _ in self._m3_sounds]
-        lst_item = QListWidgetItem(self._m1_fmt_mhz(freq))
-        lst_item.setData(Qt.ItemDataRole.UserRole, freq)
-        f_actual = it.data(Qt.ItemDataRole.UserRole) \
-            if it is not None else None
-        if f_actual is not None:
-            lst_item.setData(Qt.ItemDataRole.UserRole + 1, f_actual)
-        self._m3_sounds_list.addItem(lst_item)
-        self._m3_sounds_list.setCurrentRow(self._m3_sounds_list.count() - 1)
+                f'Снимок {os.path.basename(path)} не найден — '
+                'это измерение ещё не выполнялось.')
+
+    # ------------------------------------------------------------------
+    # Прогон измерений: запуск
+    # ------------------------------------------------------------------
 
     def _m3_snd_play_clicked(self) -> None:
         """Кнопка «Запуск»: автомат измерений по списку носителей.
@@ -368,60 +817,49 @@ class Method3MeasMixin:
         self._m3_snd_lock_ui(True)
         self._m3_snd_carrier(0)
 
-    def _m3_snd_trace_acc(self, t: int, text: str) -> None:
-        """Вид накопления трассы t — как клик по trc_{t}_acc.
-
-        Комбобокс может не быть атрибутом окна — тогда только вид
-        буфера в _acc_entries решает накопление, текст пропускаем.
-        """
-        combo = getattr(self, f'trc_{t}_acc', None)
-        if combo is not None:
-            combo.setCurrentText(text)
-
-    def _m3_snd_trace(self, t: int, mode: str) -> None:
-        """Режим трассы t — как клик по комбобоксу: обработчик жив.
-
-        Сигналы НЕ блокируем: обработчик сам шлёт прибору команду и
-        обновляет буфер/легенду — так же это делает рука в протоколе.
-        """
-        getattr(self, f'trc_{t}_on').setCurrentText(mode)
-
-    def _m3_snd_sweep1(self) -> None:
-        """Служебная развёртка: один кадр для фазы ожидания."""
-        seq = self._m3_snd_seq
-        seq['outstanding'] = seq.get('outstanding', 0) + 1
-        seq['fresh'] = 1
-        self._trace_worker.send_command('sweep_batch:1')
-
-    def _m3_snd_read_off(self) -> None:
-        """Шаги 10–11: Hold трассы 2, агрегат по настройке N/S"""
-        seq = self._m3_snd_seq
-        seq['phase'] = 'pause_off'
-        seq['stamp'] = time.monotonic()
-        self._m3_snd_trace(2, TRACE_HOLD)
-        freqs, levels = self._trace_data_for_peak(3)
-        value = float('nan')
-        if freqs is not None and levels is not None and len(levels):
-            seq['bf'] = np.asarray(freqs, dtype=float)
-            value = self._m3_snd_core_value(
-                np.asarray(levels, dtype=float), 'off', seq)
-        else:
-            seq['bf'] = None
-        self._m3_snd_write_cell(2, value)
-        if getattr(self, '_m3_snd_trig', False):
-            # Триггер-режим: звук даёт внешний источник, НЧ программы
-            # остаётся выключенным — пакет 'on' начинается сразу
-            self._m3_snd_start_packet('on', seq)
-            return
-        self._m3_snd_audio_output(True)   # шаг 11 протокола
-        QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
-                          lambda s=seq: self._m3_snd_start_packet('on', s))
-
     def _m3_snd_stop_clicked(self) -> None:
         """Стоп прогона — тот же эффект, что повторный клик по «Запуск»."""
         if self._m3_snd_seq is None:
             return
         self._m3_snd_finish(done=False)
+
+    def _m3_snd_lock_ui(self, locked: bool) -> None:
+        """Замок на время прогона: скан-контролы, список, таблица, кнопки.
+
+        Кнопка «Запуск» остаётся активной — она же «Стоп»: иконка
+        меняется play.png ↔ stop.png без надписей.
+        """
+        self._m3_seq_lock_ui(locked)
+        self._set_analyzer_controls_enabled(not locked)
+        self.plotWidget.setMouseEnabled(x=not locked)
+        self._m3_sounds_list.setEnabled(not locked)
+        self._m3_sounds_table.setEnabled(not locked)
+        self._m3_snd_btn_open.setEnabled(not locked)
+        self._m3_snd_btn_save.setEnabled(not locked)
+        self._m3_snd_btn_clear.setEnabled(not locked)
+        self.but_sound_on.setEnabled(not locked)
+        self._m3_snd_btn_play.setText(
+            'Стоп' if locked else 'Запуск измерения')
+        for name in ('m3_snd_s_acc', 'm3_snd_s_count',
+                     'm3_snd_n_acc', 'm3_snd_n_count', 'm3_snd_select',
+                     'm3_snd_type'):
+            w = self.sec_method_3.widgets.get(name)
+            if w is not None:
+                w.setEnabled(not locked)
+        self._m3_snd_btn_play.setToolTip(
+            'Остановить прогон измерений' if locked
+            else 'Запуск измерения по списку')
+        for name in ('tb_trig_freq', 'tb_trig_thr', 'but_trig_check',
+                     'check_acoustic_trig', 'but_trig_refresh',
+                     'but_rfgen_out'):
+            w = getattr(self, name, None)
+            if name == 'but_rfgen_out' and self._rfgen is None:
+                continue   # генератор отключён — кнопка остаётся гаснутой
+            w.setEnabled(not locked)
+
+    # ------------------------------------------------------------------
+    # Автомат: фазы прогона
+    # ------------------------------------------------------------------
 
     def _m3_snd_carrier(self, ci: int) -> None:
         """Перестроить пару приборов на носитель ci: шаги 1–3 ТЗ.
@@ -533,112 +971,6 @@ class Method3MeasMixin:
             return
         self._m3_snd_batch(n_sw)
 
-    def _m3_snd_batch(self, n: int) -> None:
-        """Пакет развёрток; done одной пачки завершает её."""
-        seq = self._m3_snd_seq
-        n = int(n)
-        seq['outstanding'] = seq.get('outstanding', 0) + 1
-        seq['fresh'] = n
-        self._trace_worker.send_command(f'sweep_batch:{n}')
-
-    def _m3_snd_on_sweeps_done(self) -> None:
-        """done пачки. outstanding обнулился — пакет завершён: Hold, чтение."""
-        seq = self._m3_snd_seq
-        if seq is None:
-            return
-        seq['outstanding'] = max(0, seq.get('outstanding', 1) - 1)
-        if seq['outstanding'] > 0:
-            return   # done служебной развёртки — пакет ещё не завершён
-        seq['stamp'] = time.monotonic()
-        if seq['phase'] == 'packet_wait':
-            self._m3_snd_start_packet(seq.get('pending_phase', 'off'), seq)
-            return
-        if seq['phase'] == 'sweep_off':
-            if (
-                getattr(self, '_m3_snd_trig', False)
-                and not seq.get('trig_end')
-            ):
-                self._m3_snd_batch(1)
-                return
-            self._m3_snd_read_off()
-        elif seq['phase'] == 'sweep_on':
-            if (
-                getattr(self, '_m3_snd_trig', False)
-                and not seq.get('trig_end')
-            ):
-                self._m3_snd_batch(1)
-                return
-            self._m3_snd_read_on()
-
-    def _m3_snd_read_on(self) -> None:
-        """Шаги 14–16: Hold трассы 1, агрегат по настройке N/S"""
-        seq = self._m3_snd_seq
-        seq['phase'] = 'pause_on'
-        seq['stamp'] = time.monotonic()
-        self._m3_snd_trace(1, TRACE_HOLD)
-        freqs, levels = self._trace_data_for_peak(2)
-        value = float('nan')
-        if freqs is not None and levels is not None and len(levels):
-            seq['bf'] = np.asarray(freqs, dtype=float)
-            value = self._m3_snd_core_value(
-                np.asarray(levels, dtype=float), 'on', seq)
-        else:
-            seq['bf'] = None
-        self._m3_snd_write_cell(1, value)
-        # Сохранение PNG+JSON перед переходом к следующей строке
-        self._m3_snd_snapshot()
-        self._m3_snd_trace(1, TRACE_OFF)
-        self._m3_snd_next()
-
-    def _m3_snd_on_trigger(self) -> None:
-        """Внешний акустический сигнал — границы фаз триггер-режима.
-
-        Детектор слушает всегда, автомат принимает сигнал только в фазах
-        накопления: остальные фазы (ping, span_wait, паузы) сигнал мимо.
-        Первый сигнал прогона стартует накопление 'off' (сброс буфера:
-        до него копился мусор периода ожидания); каждый следующий
-        заканчивает текущую фазу — доигрывает последняя развёртка, её
-        done переводит фазу в чтение, дальше цепочка идёт сама.
-        """
-        seq = self._m3_snd_seq
-        if seq is None or not getattr(self, '_m3_snd_trig', False):
-            return
-        if seq['phase'] not in ('sweep_off', 'sweep_on'):
-            return
-        seq['stamp'] = time.monotonic()
-        if not seq.get('trig_on'):
-            # Стартовый сигнал: буфер чист, накопление начато
-            seq['trig_on'] = True
-            seq['first'] = False
-            if seq['phase'] == 'sweep_off':
-                trc, kind = 2, seq.get('n_kind', 'aver')
-            else:
-                trc, kind = 1, seq.get('s_kind', 'max')
-            self._acc_clear(trc)
-            self._acc_entries()[trc]['kind'] = kind
-            return
-        if not seq.get('trig_end'):
-            # Конечный сигнал: больше развёрток не посылаем — их
-            # доигранный done уведёт фазу в чтение
-            seq['trig_end'] = True
-
-    def _m3_snd_set_single(self) -> None:
-        """Развёртка в Single — один раз на прогон, перед первой пачкой.
-
-        Кадры фаз on/off идут только по явным развёрткам sweep_batch:1:
-        темп накопления задаёт время развёртки прибора, а не темп
-        Continuous — 10 накоплений остаются 10 развёртками при любом
-        спане.
-        """
-        seq = self._m3_snd_seq
-        if seq.get('single'):
-            return
-        self._send_cmd('sweep_mode:single')
-        self._set_checked(self.radio_single, True)
-        self._set_checked(self.radio_count, False)
-        self._update_sweep_init()
-        seq['single'] = True
-
     def _m3_snd_on_frame(self, state) -> None:
         """Кадром фазы считается только кадр из пачки (метка 'fresh').
 
@@ -673,6 +1005,90 @@ class Method3MeasMixin:
             pass   # кадр доборки — ждём его done, пакет запустит done
         elif seq['phase'] in ('sweep_off', 'sweep_on'):
             self._m3_acc_prog.step()
+
+    def _m3_snd_ping_frame(self, state, seq: dict) -> None:
+        """Кадр шага 3: грубая центровка пика (шаг 4 ТЗ).
+
+        Страж сетки: кадр обязан нести окно ожидаемого спана — до
+        доборки воркер отдаёт трассу прошлого окна. Пик найден — set_cf
+        на него (шаг 4), выдержка, затем шаг 5. Трасса пуста или сетка
+        чужая — доборка, лимит 3 — дальше с прежним центром.
+        """
+        bf, levels = self._m3_snd_frame_arrays(state)
+        if bf is None or levels is None or not np.isfinite(levels).any():
+            seq['tries'] = seq.get('tries', 0) + 1
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_ping2_arm(seq)
+            return
+        expect = seq.get('cur_span_hz')
+        if self._m3_snd_window_bad(state, seq, expect):
+            seq['tries'] = seq.get('tries', 0) + 1
+            # print(f'[M3SND] ping: окно кадра не {expect:.0f} Гц — '
+            #       f'добираем развёртку ({seq["tries"]})')
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_ping2_arm(seq)
+            return
+        i = int(np.nanargmax(levels))
+        seq['cf_hz'] = float(bf[i])
+        self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
+        self._m3_snd_ping2_arm(seq)
+
+    def _m3_snd_ping2_arm(self, seq: dict) -> None:
+        """Выдержка после шага 4, затем шаг 5 — контрольная развёртка."""
+        seq['phase'] = 'ping_wait'
+        seq['stamp'] = time.monotonic()
+        QTimer.singleShot(_M3_SND_SETTLE_MS,
+                          lambda s=seq: self._m3_snd_ping2_ready(s))
+
+    def _m3_snd_ping2_ready(self, seq) -> None:
+        if seq is None or seq is not self._m3_snd_seq:
+            return
+        seq['phase'] = 'ping2'
+        seq['stamp'] = time.monotonic()
+        self._m3_snd_sweep1()
+
+    def _m3_snd_ping2_frame(self, state, seq: dict) -> None:
+        """Кадр шага 5: центр подтверждён — к звукам (шаг 6 ТЗ).
+
+        Пик в пределах max(бин + 1 Гц, пол-RBW) от центра окна — идём
+        дальше: такой сдвиг на максимум ядра полосы 4·RBW не влияет,
+        а дрейф генератора в единицы герц в него укладывается. Иначе —
+        повтор шагов 4–5 (лимит 3), дальше с текущим центром.
+        """
+        bf, levels = self._m3_snd_frame_arrays(state)
+        if bf is None or levels is None or not np.isfinite(levels).any():
+            self._m3_snd_start_sound()
+            return
+        width = float(bf[-1] - bf[0])
+        expect = seq.get('cur_span_hz')
+        if self._m3_snd_window_bad(state, seq, expect):
+            seq['tries'] = seq.get('tries', 0) + 1
+            if seq['tries'] <= 3:
+                self._m3_snd_sweep1()
+            else:
+                self._m3_snd_start_sound()
+            return
+        i = int(np.nanargmax(levels))
+        peak = float(bf[i])
+        center = 0.5 * (bf[0] + bf[-1])
+        bin_hz = width / max(len(bf) - 1, 1)
+        seq['cf_hz'] = center   # фактический центр окна — в математику полос
+        if abs(peak - center) <= max(bin_hz + 1.0, 0.5 * seq['rbw_hz']):
+            self._m3_snd_start_sound()
+            return
+        seq['tries'] = seq.get('tries', 0) + 1
+        # print(f'[M3SND] ping2: пик {peak:.1f} Гц, центр {center:.1f} Гц, '
+        #       f'сдвиг {peak - center:+.1f} Гц — '
+        #       f'повтор центровки ({seq["tries"]})')
+        if seq['tries'] > 3:
+            self._m3_snd_start_sound()
+            return
+        self._send_cmd(f'set_cf:{peak:.0f}')
+        self._m3_snd_ping2_arm(seq)
 
     def _m3_snd_span1_frame(self, state, seq: dict) -> None:
         """Кадр развёртки 6.3: точная центровка по пику (шаг 6.4 ТЗ).
@@ -763,89 +1179,135 @@ class Method3MeasMixin:
         QTimer.singleShot(_M3_SND_SETTLE_MS,
                           lambda s=seq: self._m3_snd_span2_ready(s))
 
-    def _m3_snd_ping_frame(self, state, seq: dict) -> None:
-        """Кадр шага 3: грубая центровка пика (шаг 4 ТЗ).
-
-        Страж сетки: кадр обязан нести окно ожидаемого спана — до
-        доборки воркер отдаёт трассу прошлого окна. Пик найден — set_cf
-        на него (шаг 4), выдержка, затем шаг 5. Трасса пуста или сетка
-        чужая — доборка, лимит 3 — дальше с прежним центром.
-        """
-        bf, levels = self._m3_snd_frame_arrays(state)
-        if bf is None or levels is None or not np.isfinite(levels).any():
-            seq['tries'] = seq.get('tries', 0) + 1
-            if seq['tries'] <= 3:
-                self._m3_snd_sweep1()
-            else:
-                self._m3_snd_ping2_arm(seq)
-            return
-        expect = seq.get('cur_span_hz')
-        if self._m3_snd_window_bad(state, seq, expect):
-            seq['tries'] = seq.get('tries', 0) + 1
-            # print(f'[M3SND] ping: окно кадра не {expect:.0f} Гц — '
-            #       f'добираем развёртку ({seq["tries"]})')
-            if seq['tries'] <= 3:
-                self._m3_snd_sweep1()
-            else:
-                self._m3_snd_ping2_arm(seq)
-            return
-        i = int(np.nanargmax(levels))
-        seq['cf_hz'] = float(bf[i])
-        self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
-        self._m3_snd_ping2_arm(seq)
-
-    def _m3_snd_ping2_arm(self, seq: dict) -> None:
-        """Выдержка после шага 4, затем шаг 5 — контрольная развёртка."""
-        seq['phase'] = 'ping_wait'
+    def _m3_snd_read_off(self) -> None:
+        """Шаги 10–11: Hold трассы 2, агрегат по настройке N/S"""
+        seq = self._m3_snd_seq
+        seq['phase'] = 'pause_off'
         seq['stamp'] = time.monotonic()
-        QTimer.singleShot(_M3_SND_SETTLE_MS,
-                          lambda s=seq: self._m3_snd_ping2_ready(s))
-
-    def _m3_snd_ping2_ready(self, seq) -> None:
-        if seq is None or seq is not self._m3_snd_seq:
+        self._m3_snd_trace(2, TRACE_HOLD)
+        freqs, levels = self._trace_data_for_peak(3)
+        value = float('nan')
+        if freqs is not None and levels is not None and len(levels):
+            seq['bf'] = np.asarray(freqs, dtype=float)
+            value = self._m3_snd_core_value(
+                np.asarray(levels, dtype=float), 'off', seq)
+        else:
+            seq['bf'] = None
+        self._m3_snd_write_cell(2, value)
+        if getattr(self, '_m3_snd_trig', False):
+            # Триггер-режим: звук даёт внешний источник, НЧ программы
+            # остаётся выключенным — пакет 'on' начинается сразу
+            self._m3_snd_start_packet('on', seq)
             return
-        seq['phase'] = 'ping2'
+        self._m3_snd_audio_output(True)   # шаг 11 протокола
+        QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
+                          lambda s=seq: self._m3_snd_start_packet('on', s))
+
+    def _m3_snd_read_on(self) -> None:
+        """Шаги 14–16: Hold трассы 1, агрегат по настройке N/S"""
+        seq = self._m3_snd_seq
+        seq['phase'] = 'pause_on'
         seq['stamp'] = time.monotonic()
-        self._m3_snd_sweep1()
+        self._m3_snd_trace(1, TRACE_HOLD)
+        freqs, levels = self._trace_data_for_peak(2)
+        value = float('nan')
+        if freqs is not None and levels is not None and len(levels):
+            seq['bf'] = np.asarray(freqs, dtype=float)
+            value = self._m3_snd_core_value(
+                np.asarray(levels, dtype=float), 'on', seq)
+        else:
+            seq['bf'] = None
+        self._m3_snd_write_cell(1, value)
+        # Сохранение PNG+JSON перед переходом к следующей строке
+        self._m3_snd_snapshot()
+        self._m3_snd_trace(1, TRACE_OFF)
+        self._m3_snd_next()
 
-    def _m3_snd_ping2_frame(self, state, seq: dict) -> None:
-        """Кадр шага 5: центр подтверждён — к звукам (шаг 6 ТЗ).
+    def _m3_snd_on_sweeps_done(self) -> None:
+        """done пачки. outstanding обнулился — пакет завершён: Hold, чтение."""
+        seq = self._m3_snd_seq
+        if seq is None:
+            return
+        seq['outstanding'] = max(0, seq.get('outstanding', 1) - 1)
+        if seq['outstanding'] > 0:
+            return   # done служебной развёртки — пакет ещё не завершён
+        seq['stamp'] = time.monotonic()
+        if seq['phase'] == 'packet_wait':
+            self._m3_snd_start_packet(seq.get('pending_phase', 'off'), seq)
+            return
+        if seq['phase'] == 'sweep_off':
+            if (
+                getattr(self, '_m3_snd_trig', False)
+                and not seq.get('trig_end')
+            ):
+                self._m3_snd_batch(1)
+                return
+            self._m3_snd_read_off()
+        elif seq['phase'] == 'sweep_on':
+            if (
+                getattr(self, '_m3_snd_trig', False)
+                and not seq.get('trig_end')
+            ):
+                self._m3_snd_batch(1)
+                return
+            self._m3_snd_read_on()
 
-        Пик в пределах max(бин + 1 Гц, пол-RBW) от центра окна — идём
-        дальше: такой сдвиг на максимум ядра полосы 4·RBW не влияет,
-        а дрейф генератора в единицы герц в него укладывается. Иначе —
-        повтор шагов 4–5 (лимит 3), дальше с текущим центром.
+    def _m3_snd_on_trigger(self) -> None:
+        """Внешний акустический сигнал — границы фаз триггер-режима.
+
+        Детектор слушает всегда, автомат принимает сигнал только в фазах
+        накопления: остальные фазы (ping, span_wait, паузы) сигнал мимо.
+        Первый сигнал прогона стартует накопление 'off' (сброс буфера:
+        до него копился мусор периода ожидания); каждый следующий
+        заканчивает текущую фазу — доигрывает последняя развёртка, её
+        done переводит фазу в чтение, дальше цепочка идёт сама.
         """
-        bf, levels = self._m3_snd_frame_arrays(state)
-        if bf is None or levels is None or not np.isfinite(levels).any():
-            self._m3_snd_start_sound()
+        seq = self._m3_snd_seq
+        if seq is None or not getattr(self, '_m3_snd_trig', False):
             return
-        width = float(bf[-1] - bf[0])
-        expect = seq.get('cur_span_hz')
-        if self._m3_snd_window_bad(state, seq, expect):
-            seq['tries'] = seq.get('tries', 0) + 1
-            if seq['tries'] <= 3:
-                self._m3_snd_sweep1()
+        if seq['phase'] not in ('sweep_off', 'sweep_on'):
+            return
+        seq['stamp'] = time.monotonic()
+        if not seq.get('trig_on'):
+            # Стартовый сигнал: буфер чист, накопление начато
+            seq['trig_on'] = True
+            seq['first'] = False
+            if seq['phase'] == 'sweep_off':
+                trc, kind = 2, seq.get('n_kind', 'aver')
             else:
-                self._m3_snd_start_sound()
+                trc, kind = 1, seq.get('s_kind', 'max')
+            self._acc_clear(trc)
+            self._acc_entries()[trc]['kind'] = kind
             return
-        i = int(np.nanargmax(levels))
-        peak = float(bf[i])
-        center = 0.5 * (bf[0] + bf[-1])
-        bin_hz = width / max(len(bf) - 1, 1)
-        seq['cf_hz'] = center   # фактический центр окна — в математику полос
-        if abs(peak - center) <= max(bin_hz + 1.0, 0.5 * seq['rbw_hz']):
+        if not seq.get('trig_end'):
+            # Конечный сигнал: больше развёрток не посылаем — их
+            # доигранный done уведёт фазу в чтение
+            seq['trig_end'] = True
+
+    def _m3_snd_next(self) -> None:
+        """Следующий звук или следующий носитель; конец списка — финиш."""
+        seq = self._m3_snd_seq
+        seq['si'] += 1
+        if seq['si'] < len(self._m3_sounds):
             self._m3_snd_start_sound()
             return
-        seq['tries'] = seq.get('tries', 0) + 1
-        # print(f'[M3SND] ping2: пик {peak:.1f} Гц, центр {center:.1f} Гц, '
-        #       f'сдвиг {peak - center:+.1f} Гц — '
-        #       f'повтор центровки ({seq["tries"]})')
-        if seq['tries'] > 3:
-            self._m3_snd_start_sound()
+        seq['ci'] += 1
+        if seq['ci'] < len(seq['carriers']):
+            # Шаги 18–19 протокола на границе носителей: погасить звук,
+            # выключить обе трассы, вернуть основную трассу на график
+            self._m3_snd_audio_output(False)
+            self._m3_snd_trace(1, TRACE_OFF)
+            self._m3_snd_trace(2, TRACE_OFF)
+            chk = getattr(self, 'chk_main_visible', None)
+            if chk is not None:
+                chk.setChecked(True)
+            self._m3_snd_carrier(seq['ci'])
             return
-        self._send_cmd(f'set_cf:{peak:.0f}')
-        self._m3_snd_ping2_arm(seq)
+        self._m3_snd_finish(done=True)
+
+    # ------------------------------------------------------------------
+    # Математика полос и запись ячеек
+    # ------------------------------------------------------------------
 
     def _m3_snd_frame_arrays(self, state) -> tuple[np.ndarray | None,
                                                    np.ndarray | None]:
@@ -858,6 +1320,30 @@ class Method3MeasMixin:
         if levels.size == 0:
             return None, None
         return np.asarray(bf, dtype=float), levels
+
+    def _m3_snd_window_bad(self, state, seq: dict,
+                           expect: float | None) -> bool:
+        """Кадр чужого окна? Верим ответу прибора, сетка — запасной вариант.
+
+        state.span приходит в МГц (и в полных кадрах, и в пачках —
+        единые единицы). expect is None — спан в фазе не менялся,
+        проверять нечего.
+        """
+        if expect is None:
+            return False
+        rep = getattr(state, 'span', None)
+        if rep is not None:
+            rep_hz = float(rep) * 1e6
+            bad = abs(rep_hz - expect) > 0.05 * expect
+            if bad:
+                print(f'[M3SND] прибор отдаёт span {rep_hz:.0f} Гц '
+                      f'вместо ожидаемых {expect:.0f} Гц')
+            return bad
+        bf = getattr(state, 'freqs', None)
+        if bf is None or not len(bf):
+            return False
+        width = float(bf[-1] - bf[0])
+        return abs(width - expect) > 0.05 * expect
 
     def _m3_snd_core_value(self, levels: np.ndarray, phase: str,
                            seq: dict) -> float:
@@ -923,6 +1409,29 @@ class Method3MeasMixin:
             return float('nan')
         return self._m3_snd_agg(res[0], seq.get('s_kind', 'max'))
 
+    @staticmethod
+    def _m3_snd_agg(vals: np.ndarray, kind: str) -> float:
+        """Агрегат ядра полосы по виду накопления: max/min/aver."""
+        if kind == 'max':
+            return float(vals.max())
+        if kind == 'min':
+            return float(vals.min())
+        return float(vals.mean())
+
+    def _m3_snd_set_acc_combo(self, trc: int, kind: str) -> None:
+        """Текст комбобокса накопления трассы trc по коду вида kind.
+
+        Ищем среди элементов комбобокса текст с кодом kind (по
+        TRACE_ACC); такого элемента нет — комбобокс не трогаем:
+        легенда всё равно показывает вид по kind буфера.
+        """
+        combo = getattr(self, f'trc_{trc}_acc', None)
+        if combo is None:
+            return
+        txt = next((k for k, v in TRACE_ACC.items() if v == kind), None)
+        if txt is not None and combo.findText(txt) >= 0:
+            combo.setCurrentText(txt)
+
     def _m3_snd_write_cell(self, col: int, value: float) -> None:
         """Записать один результат: в данные носителя и ячейку таблицы.
 
@@ -949,26 +1458,9 @@ class Method3MeasMixin:
             it.setText(txt)
             self._m3_suppress = False
 
-    def _m3_snd_next(self) -> None:
-        """Следующий звук или следующий носитель; конец списка — финиш."""
-        seq = self._m3_snd_seq
-        seq['si'] += 1
-        if seq['si'] < len(self._m3_sounds):
-            self._m3_snd_start_sound()
-            return
-        seq['ci'] += 1
-        if seq['ci'] < len(seq['carriers']):
-            # Шаги 18–19 протокола на границе носителей: погасить звук,
-            # выключить обе трассы, вернуть основную трассу на график
-            self._m3_snd_audio_output(False)
-            self._m3_snd_trace(1, TRACE_OFF)
-            self._m3_snd_trace(2, TRACE_OFF)
-            chk = getattr(self, 'chk_main_visible', None)
-            if chk is not None:
-                chk.setChecked(True)
-            self._m3_snd_carrier(seq['ci'])
-            return
-        self._m3_snd_finish(done=True)
+    # ------------------------------------------------------------------
+    # Финиш и надзор
+    # ------------------------------------------------------------------
 
     def _m3_snd_finish(self, done: bool) -> None:
         """Финиш прогона: погасить звук, снять замок, вернуть настройки."""
@@ -1055,39 +1547,59 @@ class Method3MeasMixin:
                 self, _M3_TITLE,
                 'Анализатор перестал передавать кадры — прогон остановлен.')
 
-    def _m3_snd_lock_ui(self, locked: bool) -> None:
-        """Замок на время прогона: скан-контролы, список, таблица, кнопки.
+    # ------------------------------------------------------------------
+    # Сервисные переключатели приборов
+    # ------------------------------------------------------------------
 
-        Кнопка «Запуск» остаётся активной — она же «Стоп»: иконка
-        меняется play.png ↔ stop.png без надписей.
+    def _m3_snd_trace(self, t: int, mode: str) -> None:
+        """Режим трассы t — как клик по комбобоксу: обработчик жив.
+
+        Сигналы НЕ блокируем: обработчик сам шлёт прибору команду и
+        обновляет буфер/легенду — так же это делает рука в протоколе.
         """
-        self._m3_seq_lock_ui(locked)
-        self._set_analyzer_controls_enabled(not locked)
-        self.plotWidget.setMouseEnabled(x=not locked)
-        self._m3_sounds_list.setEnabled(not locked)
-        self._m3_sounds_table.setEnabled(not locked)
-        self._m3_snd_btn_open.setEnabled(not locked)
-        self._m3_snd_btn_save.setEnabled(not locked)
-        self._m3_snd_btn_clear.setEnabled(not locked)
-        self.but_sound_on.setEnabled(not locked)
-        self._m3_snd_btn_play.setText(
-            'Стоп' if locked else 'Запуск измерения')
-        for name in ('m3_snd_s_acc', 'm3_snd_s_count',
-                     'm3_snd_n_acc', 'm3_snd_n_count', 'm3_snd_select',
-                     'm3_snd_type'):
-            w = self.sec_method_3.widgets.get(name)
-            if w is not None:
-                w.setEnabled(not locked)
-        self._m3_snd_btn_play.setToolTip(
-            'Остановить прогон измерений' if locked
-            else 'Запуск измерения по списку')
-        for name in ('tb_trig_freq', 'tb_trig_thr', 'but_trig_check',
-                     'check_acoustic_trig', 'but_trig_refresh',
-                     'but_rfgen_out'):
-            w = getattr(self, name, None)
-            if name == 'but_rfgen_out' and self._rfgen is None:
-                continue   # генератор отключён — кнопка остаётся гаснутой
-            w.setEnabled(not locked)
+        getattr(self, f'trc_{t}_on').setCurrentText(mode)
+
+    def _m3_snd_trace_acc(self, t: int, text: str) -> None:
+        """Вид накопления трассы t — как клик по trc_{t}_acc.
+
+        Комбобокс может не быть атрибутом окна — тогда только вид
+        буфера в _acc_entries решает накопление, текст пропускаем.
+        """
+        combo = getattr(self, f'trc_{t}_acc', None)
+        if combo is not None:
+            combo.setCurrentText(text)
+
+    def _m3_snd_sweep1(self) -> None:
+        """Служебная развёртка: один кадр для фазы ожидания."""
+        seq = self._m3_snd_seq
+        seq['outstanding'] = seq.get('outstanding', 0) + 1
+        seq['fresh'] = 1
+        self._trace_worker.send_command('sweep_batch:1')
+
+    def _m3_snd_batch(self, n: int) -> None:
+        """Пакет развёрток; done одной пачки завершает её."""
+        seq = self._m3_snd_seq
+        n = int(n)
+        seq['outstanding'] = seq.get('outstanding', 0) + 1
+        seq['fresh'] = n
+        self._trace_worker.send_command(f'sweep_batch:{n}')
+
+    def _m3_snd_set_single(self) -> None:
+        """Развёртка в Single — один раз на прогон, перед первой пачкой.
+
+        Кадры фаз on/off идут только по явным развёрткам sweep_batch:1:
+        темп накопления задаёт время развёртки прибора, а не темп
+        Continuous — 10 накоплений остаются 10 развёртками при любом
+        спане.
+        """
+        seq = self._m3_snd_seq
+        if seq.get('single'):
+            return
+        self._send_cmd('sweep_mode:single')
+        self._set_checked(self.radio_single, True)
+        self._set_checked(self.radio_count, False)
+        self._update_sweep_init()
+        seq['single'] = True
 
     def _m3_snd_audio_freq(self, hz: float) -> None:
         """Частота звука — в поле tb_freq_sin: сигнал поля ведёт
@@ -1102,472 +1614,3 @@ class Method3MeasMixin:
         """
         self.but_sound_on.setChecked(on)
         self.on_singen_output_changed(on)
-
-    def _m3_snd_save_freq_clicked(self) -> None:
-        """«Сохранить частоту»: файлы по выделенным носителям списка."""
-        if self._m3_seq is not None or self._m3_snd_seq is not None:
-            return
-        rows = sorted(
-            {i.row() for i in self._m3_sounds_list.selectedIndexes()})
-        rows = [r for r in rows if 0 <= r < len(self._m3_carriers)]
-        if not rows:
-            QMessageBox.information(
-                self, 'Сохранение результатов',
-                'Выделите частоты в списке сигналов.')
-            return
-        self._m3_snd_save_results([self._m3_carriers[r] for r in rows])
-
-    def _m3_snd_save_all_clicked(self) -> None:
-        """«Сохранить все»: файлы по всем носителям списка."""
-        if self._m3_seq is not None or self._m3_snd_seq is not None:
-            return
-        if not self._m3_carriers:
-            QMessageBox.information(
-                self, 'Сохранение результатов',
-                'Список частот пуст — сохранять нечего.')
-            return
-        self._m3_snd_save_results(list(self._m3_carriers))
-
-    def _m3_snd_save_results(self, freqs: list[float]) -> None:
-        """Записать файл результата для каждого носителя из freqs.
-
-        Носители с неполными измерениями (есть строки без обоих
-        значений) — файл целиком не пишется; их частоты собираются
-        для итогового сообщения вместе с носителями, чья запись
-        не удалась по другой причине.
-        """
-        saved = 0
-        skipped: list[float] = []
-        for f in freqs:
-            if self._m3_snd_write_result(f) is not None:
-                saved += 1
-            else:
-                skipped.append(f)
-        if not skipped:
-            QMessageBox.information(
-                self, 'Сохранение результатов',
-                f'Сохранено файлов: {saved}.')
-            return
-        freqs_txt = '\n'.join(
-            f'  {self._m1_fmt_mhz(f)}' for f in skipped)
-        msg = (f'Сохранены не все файлы: {len(skipped)} из '
-               f'{len(freqs)}.\nЧастоты без сохранения:\n{freqs_txt}\n\n'
-               'Причина: не по всем звукам есть измерения, '
-               'либо файл не записан.')
-        QMessageBox.information(self, 'Сохранение результатов', msg)
-
-    def _m3_snd_open_clicked(self) -> None:
-        """Открыть txt со списком частот: заменить или дополнить список.
-
-        Если в списке уже есть частоты — диалог: «Заменить», «Добавить»
-        или «Отмена». Замена стирает носители и их данные измерений;
-        добавление вливает только новые частоты — дубликаты и файла,
-        и списка пропускаются. После замены активен первый носитель,
-        после добавления — первый из добавленных.
-        """
-        path, _ = QFileDialog.getOpenFileName(
-            self, 'Загрузка списка', self.work_dir(),
-            'Текст с разделителями (*.txt)')
-        if not path:
-            return
-        freqs = self._m3_read_freq_file(path)
-        if freqs is None:
-            return
-        if not freqs:
-            QMessageBox.information(
-                self, 'Загрузка списка',
-                'В файле нет частот — список не изменён.')
-            return
-
-        replace = True
-        if self._m3_carriers:
-            box = QMessageBox(self)
-            box.setWindowTitle('Загрузка списка')
-            box.setText('В списке уже есть частоты. Заменить их '
-                        'частотами из файла или добавить к имеющимся?')
-            b_replace = box.addButton(
-                'Заменить', QMessageBox.ButtonRole.YesRole)
-            b_add = box.addButton(
-                'Добавить', QMessageBox.ButtonRole.NoRole)
-            box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() is b_add:
-                replace = False
-            elif box.clickedButton() is not b_replace:
-                return   # «Отмена»: список не трогаем
-
-        self._m3_suppress = True
-        first_new_row = None
-        added: list[float] = []
-        skipped: list[float] = []
-        if replace:
-            self._m3_sounds_list.clear()
-            self._m3_carriers = []
-            self._m3_carrier_data = {}
-        for f in freqs:
-            if f in self._m3_carriers:
-                if f not in skipped:
-                    skipped.append(f)
-                continue
-            self._m3_carriers.append(f)
-            self._m3_carrier_data[f] = [[None, None]
-                                        for _ in self._m3_sounds]
-            lst_item = QListWidgetItem(self._m1_fmt_mhz(f))
-            lst_item.setData(Qt.ItemDataRole.UserRole, f)
-            self._m3_sounds_list.addItem(lst_item)
-            added.append(f)
-            if first_new_row is None:
-                first_new_row = self._m3_sounds_list.count() - 1
-        self._m3_suppress = False
-
-        if replace:
-            if self._m3_carriers:
-                self._m3_sounds_list.setCurrentRow(0)
-            else:
-                self._m3_active_carrier = None
-                self._m3_fill_sounds_table(None)
-        elif first_new_row is not None:
-            self._m3_sounds_list.setCurrentRow(first_new_row)
-
-        if skipped:
-            # Столбик частот — в порядке следования в файле,
-            # без повторов (в файле могут быть дублей и по две)
-            lines = '\n'.join(f'  {self._m1_fmt_mhz(f)}' for f in skipped)
-            head = ('Пропущены частоты, уже имеющиеся в списке:\n'
-                    if self._m3_carriers else
-                    'В файле нет частот:\n')
-            QMessageBox.information(
-                self, 'Загрузка списка',
-                f'Новых частот добавлено: {len(added)}\n\n' + head + lines)
-        elif not added:
-            QMessageBox.information(
-                self, 'Загрузка списка',
-                'В файле нет новых частот — все уже есть в списке.')
-        else:
-            QMessageBox.information(
-                self, 'Загрузка списка',
-                f'Новых частот добавлено: {len(added)}')
-
-    def _m3_snd_save_clicked(self) -> None:
-        """Сохранить список частот в txt: по одному на строку.
-
-        Частота — точное значение из UserRole элемента (полная точность,
-        без округления _m1_fmt_mhz); при отсутствии UserRole — текст
-        элемента (элементы, созданные старым кодом без UserRole).
-        Формат совпадает с _m3_read_freq_file — сохранённый список
-        загружается без потерь.
-        """
-        if self._m3_sounds_list.count() == 0:
-            QMessageBox.information(self, 'Сохранение списка',
-                                    'Список пуст — сохранять нечего.')
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, 'Сохранение списка',
-            os.path.join(self.work_dir(), 'Список частот'),
-            'Текст с разделителями (*.txt)')
-        if not path:
-            return
-        if not path.lower().endswith('.txt'):
-            path += '.txt'
-        lines = []
-        for i in range(self._m3_sounds_list.count()):
-            it = self._m3_sounds_list.item(i)
-            v_full = it.data(Qt.ItemDataRole.UserRole)
-            lines.append(str(v_full) if v_full is not None else it.text())
-        try:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(lines) + '\n')
-        except OSError as exc:
-            QMessageBox.warning(self, 'Сохранение списка',
-                                f'Файл не записан:\n{exc}')
-
-    def _m3_snd_clear_clicked(self) -> None:
-        """Очистить список носителей и удалить все результаты."""
-        if not self._m3_carriers:
-            return
-        if QMessageBox.question(
-                self, 'Очистка списка',
-                'Очистить список частот и удалить все результаты '
-                'измерений?') is not QMessageBox.StandardButton.Yes:
-            return
-        self._m3_suppress = True
-        self._m3_sounds_list.clear()
-        self._m3_suppress = False
-        self._m3_carriers = []
-        self._m3_carrier_data = {}
-        self._m3_active_carrier = None
-        self._m3_fill_sounds_table(None)
-
-    def _m3_sounds_item_changed(self, item) -> None:
-        """Правка ячейки измерений: записать в данные активного носителя.
-
-        Столбец 0 нередактируем (шаблон METHOD3). Без активного
-        носителя править нечего — ячейки и так пустые.
-        """
-        if self._m3_suppress or self._m3_active_carrier is None:
-            return
-        row, col = item.row(), item.column()
-        if col == 0 or row >= len(self._m3_sounds):
-            return
-        v = self._m3_parse_cell(item)
-        if v is not None:
-            v = round(v, 2)
-        self._m3_carrier_data[self._m3_active_carrier][row][col - 1] = v
-
-    def _m3_sounds_selection_changed(self) -> None:
-        """Выделенная строка звуков → частота в tb_freq_sin.
-
-        Вне прогона, запущенного кнопкой «Запуск» (замок _m3_snd_seq).
-        """
-        if getattr(self, '_m3_snd_seq', None) is not None:
-            return
-        t = self._m3_sounds_table
-        row = t.currentRow()
-        if row < 0:
-            return
-        v = self._m3_parse_cell(t.item(row, 0))
-        if v is not None:
-            self.tb_freq_sin.setValue(v)
-
-    def _m3_fill_sounds_table(self, carrier: float | None) -> None:
-        """Залить таблицу звуков активного носителя (или пустую).
-
-        Столбец 0 — шаблон METHOD3, нередактируемый: частота звука
-        едина для всех носителей. Столбцы 1–2 — данные носителя;
-        без носителя — пустые.
-        """
-        st = self._m3_sounds_table
-        self._m3_suppress = True
-        st.setRowCount(0)
-        rows = (self._m3_carrier_data.get(carrier)
-                if carrier is not None else None)
-        for r, f in enumerate(self._m3_sounds):
-            st.insertRow(r)
-            it = QTableWidgetItem(self._m1_fmt_mhz(f))
-            it.setTextAlignment(_CENTER)
-            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            st.setItem(r, 0, it)
-            for c in (1, 2):
-                v = rows[r][c - 1] if rows is not None else None
-                txt = '' if v is None or v != v else f'{v:.2f}'
-                e = QTableWidgetItem(txt)
-                e.setTextAlignment(_CENTER)
-                st.setItem(r, c, e)
-        self._m3_suppress = False
-
-    def _m3_list_selection_changed(self) -> None:
-        """Выделение строки списка: показать данные её носителя.
-
-        Вне прогона «Запуск» (замок _m3_snd_seq). Пустое выделение
-        (после очистки) — таблица показывает строки-звуки без значений.
-        """
-        if self._m3_snd_seq is not None:
-            return
-        row = self._m3_sounds_list.currentRow()
-        if 0 <= row < len(self._m3_carriers):
-            self._m3_active_carrier = self._m3_carriers[row]
-        else:
-            self._m3_active_carrier = None
-        self._m3_fill_sounds_table(self._m3_active_carrier)
-
-    def _m3_snd_snapshot(self) -> None:
-        """Сохранить PNG графика и JSON снимка текущей строки.
-
-        Вызывается в _m3_snd_read_on: трасса 1 в Hold (измерение «вкл»),
-        трасса 2 в Hold («выкл») — на графике обе кривые. Оба файла —
-        в 'M3_sound/ScreenShots', имена '<носитель МГц> MHz_<звук Гц>
-        Hz.<расширение>' — частоты целыми, оба перезаписываются свежим
-        прогоном. Размер PNG фиксированный 1200×800. JSON — полный
-        снимок экрана (читается _load_screen_file) плюс поля метода 3.
-        Ошибка сохранения не роняет прогон — печатается в консоль,
-        измерение продолжается.
-        """
-        seq = self._m3_snd_seq
-        f_nom = int(round(seq['carriers'][seq['ci']]))
-        f_snd = int(round(self._m3_sounds[seq['si']]))
-        name = self._m3_snd_shot_name(f_nom, f_snd)
-        try:
-            shots = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots')
-            os.makedirs(shots, exist_ok=True)
-
-            # PNG: полотно 'transparent' уходит в файл альфа-каналом —
-            # просмотрщик рисует поверх свою подложку. На время экспорта
-            # фон полотна — непрозрачный цвет темы, после — прежняя кисть
-            brush = self.plotWidget.backgroundBrush()
-            self.plotWidget.setBackground(plot_export_color())
-            ex = ImageExporter(self.plotWidget.plotItem)
-            ex.parameters()['width'] = 1200
-            ex.parameters()['height'] = 800
-            try:
-                ex.export(os.path.join(shots, name + '.png'))
-            finally:
-                self.plotWidget.setBackground(brush)
-
-            # JSON: полный снимок экрана штатным конвейером экспорта
-            # + поля метода 3 (загрузчик их игнорирует, записи — нет)
-            row = self._m3_carrier_data[
-                seq['carriers'][seq['ci']]][seq['si']]
-            rec = self._build_json_payload(self._collect_export_data())
-            rec['carrier_mhz'] = f_nom
-            rec['sound_hz'] = f_snd
-            rec['cf_hz'] = seq.get('cf_hz')
-            rec['side'] = seq.get('side')
-            rec['level_on_db'] = row[0]
-            rec['level_off_db'] = row[1]
-            rec['sweeps_s'] = seq.get('s_n', _M3_SND_SWEEPS)
-            rec['sweeps_n'] = seq.get('n_n', _M3_SND_SWEEPS)
-            rec['kind_s'] = seq.get('s_kind')
-            rec['kind_n'] = seq.get('n_kind')
-            rec['saved'] = datetime.now().isoformat(timespec='seconds')
-            with open(os.path.join(shots, name + '.json'),
-                      'w', encoding='utf-8') as f:
-                json.dump(rec, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            print(f'[M3SND] snapshot не сохранён: {e}')
-
-    def _m3_snd_window_bad(self, state, seq: dict,
-                           expect: float | None) -> bool:
-        """Кадр чужого окна? Верим ответу прибора, сетка — запасной вариант.
-
-        state.span приходит в МГц (и в полных кадрах, и в пачках —
-        единые единицы). expect is None — спан в фазе не менялся,
-        проверять нечего.
-        """
-        if expect is None:
-            return False
-        rep = getattr(state, 'span', None)
-        if rep is not None:
-            rep_hz = float(rep) * 1e6
-            bad = abs(rep_hz - expect) > 0.05 * expect
-            if bad:
-                print(f'[M3SND] прибор отдаёт span {rep_hz:.0f} Гц '
-                      f'вместо ожидаемых {expect:.0f} Гц')
-            return bad
-        bf = getattr(state, 'freqs', None)
-        if bf is None or not len(bf):
-            return False
-        width = float(bf[-1] - bf[0])
-        return abs(width - expect) > 0.05 * expect
-
-    @staticmethod
-    def _m3_snd_shot_name(f_nom: float, f_snd: float) -> str:
-        """Имя пары файлов снимка: '<носитель МГц> MHz_<звук Гц> Hz'."""
-        return f'{int(round(f_nom))} MHz_{int(round(f_snd))} Hz'
-
-    def _m3_sounds_double_clicked(self, row: int, col: int) -> None:
-        """Двойной клик по частоте в таблице звуков: снимок — на полотно.
-
-        Загружает JSON-снимок активного носителя и кликнутой строки
-        звуков на основное полотно (_load_screen_file: трассы в Hold,
-        экран в паузе, прибору команд нет). Снимка нет — сообщение.
-        Вне сканирования (_m3_seq) и прогона измерений (_m3_snd_seq).
-        """
-        if self._m3_seq is not None or self._m3_snd_seq is not None:
-            return
-        if col != 0 or not 0 <= row < len(self._m3_sounds):
-            return
-        f_nom = self._m3_active_carrier
-        if f_nom is None:
-            return
-        f_snd = self._m3_sounds[row]
-        path = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots',
-                            self._m3_snd_shot_name(f_nom, f_snd) + '.json')
-        if os.path.isfile(path):
-            self._load_screen_file(path)
-        else:
-            QMessageBox.information(
-                self, _M3_TITLE,
-                f'Снимок {os.path.basename(path)} не найден — '
-                'это измерение ещё не выполнялось.')
-
-    def _m3_snd_set_acc_combo(self, trc: int, kind: str) -> None:
-        """Текст комбобокса накопления трассы trc по коду вида kind.
-
-        Ищем среди элементов комбобокса текст с кодом kind (по
-        TRACE_ACC); такого элемента нет — комбобокс не трогаем:
-        легенда всё равно показывает вид по kind буфера.
-        """
-        combo = getattr(self, f'trc_{trc}_acc', None)
-        if combo is None:
-            return
-        txt = next((k for k, v in TRACE_ACC.items() if v == kind), None)
-        if txt is not None and combo.findText(txt) >= 0:
-            combo.setCurrentText(txt)
-
-    @staticmethod
-    def _m3_snd_agg(vals: np.ndarray, kind: str) -> float:
-        """Агрегат ядра полосы по виду накопления: max/min/aver."""
-        if kind == 'max':
-            return float(vals.max())
-        if kind == 'min':
-            return float(vals.min())
-        return float(vals.mean())
-
-    @staticmethod
-    def _m3_snd_result_ext() -> str:
-        """
-        Расширение файлов результата: из METHOD3,
-        при отсутствии — '.txt'."""
-        ext = METHOD3.get('extension_result', '.txt')
-        return ext if ext.startswith('.') else '.' + ext
-
-    def _m3_snd_write_result(self, f_nom: float) -> str | None:
-        """Записать файл результата носителя f_nom. Имя файла или None.
-
-        None — у носителя есть строки без обоих измерений: файл целиком
-        не записывается (данные неполны). Формат: шапка прибора (4
-        строки), номинальная частота и 0, две строки усиления антенны
-        Gant_dB (при сбое — 1), уровень генератора из rf_level, далее
-        по строкам таблицы звуков: линейное вычитание шума из сигнала
-        с округлением до 0,01 (сигнал не выше шума — берётся шум) и
-        коэффициент Kai из Lm_dB (при сбое — единицы по числу строк).
-        Десятичный разделитель — запятая.
-        """
-        data = self._m3_carrier_data.get(f_nom)
-        if data is None:
-            return None
-        # Полные измерения по всем строкам — обязательное условие файла
-        if any(on is None or off is None or on != on or off != off
-               for on, off in data):
-            return None
-
-        try:
-            g_prd, g_prm = calibration.Gant_dB(int(round(f_nom)))
-        except Exception:
-            g_prd, g_prm = '1', '1'
-        try:
-            type_m3_meas = self.sec_method_3.widgets['m3_snd_type'].isChecked()
-            Kai = list(calibration.Lm_dB(mode=type_m3_meas))
-        except Exception:
-            Kai = [1] * len(self._m3_sounds)
-
-        lines: list[str] = []
-        criteria = METHOD3.get('criteria', 0)
-        for r, (on, off) in enumerate(data):
-            if on-off > criteria:
-                v = round(10.0 * math.log10(
-                    10 ** (0.1 * on) - 10 ** (0.1 * off)),
-                    2
-                )
-            else:
-                v = off
-            lines.append(f'{v}\t{Kai[r]}\n')
-
-        path = os.path.join(
-            self.work_dir(), _M3_SND_DIR,
-            f'{f_nom:g} MHz' + self._m3_snd_result_ext())
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as file:
-                file.write('name\nfirma\nmodel\nser_num\n')
-                file.write(f'{f_nom:g}\n\n0\n')
-                file.write(g_prd + '\n')
-                file.write(g_prm + '\n')
-                file.write(f'{self.rf_level.value()}\n\n')
-                for res in lines:
-                    file.write(res.replace('.', ','))
-        except OSError as exc:
-            QMessageBox.warning(self, 'Сохранение результатов',
-                                f'Файл не записан:\n{exc}')
-            return None
-        return path

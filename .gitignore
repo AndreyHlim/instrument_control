@@ -5,3 +5,4 @@ venv/
 build/
 gui/mixins/methods/settings.py
 calibration.py
+crash.log
