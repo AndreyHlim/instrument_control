@@ -402,6 +402,11 @@ class FreqLineEdit(QLineEdit):
         self._enter_factor = 1e6  # единица поля до правки
         self._wheel_accum = 0
 
+    @property
+    def enter_factor(self) -> float:
+        """Единица поля до правки — множитель в герцы (1e9/1e6/1e3/1.0)."""
+        return self._enter_factor
+
     def focusInEvent(self, event) -> None:
         super().focusInEvent(event)
         # selectAll делаем отложенно: при клике мышью после focusInEvent

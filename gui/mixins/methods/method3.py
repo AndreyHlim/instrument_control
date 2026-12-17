@@ -31,14 +31,14 @@ gui.mixins.results.method3 — графики (полосы «Линии», кр
 import math
 import os
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QEvent
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QHBoxLayout, QHeaderView, QListWidget,
                              QMessageBox, QPushButton, QSizePolicy,
                              QTableWidget, QTableWidgetItem, QVBoxLayout,
-                             QWidget)
-
+                             QWidget, QStyledItemDelegate, QListWidgetItem)
+from gui.controls.controls import FreqLineEdit
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
 from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM, SECTION_M3_MID,
@@ -100,6 +100,77 @@ class M3SoundsList(QListWidget):
         super().keyPressEvent(event)
 
 
+class M3SndFreqDelegate(QStyledItemDelegate):
+    """Редактор строки списка носителей — FreqLineEdit.
+
+    Один коммит-путь: freq_accepted редактора (Enter или клавиша-
+    суффикс М/к/Г) → сигнал commit_requested(editor, Гц) → миксин
+    пишет модель и закрывает редактор сам. Esc и фокус-аут без числа —
+    cancel_requested(editor): строка-заготовка убирается. Стандартный
+    commitData делегата не используется: он отправил бы в модель сырой
+    текст редактора без UserRole и формата _m1_fmt_mhz.
+    """
+
+    commit_requested = pyqtSignal(object, float)   # (editor, Гц)
+    cancel_requested = pyqtSignal(object)          # editor
+
+    def createEditor(self, parent, option, index):
+        ed = FreqLineEdit('', parent)
+        ed.setStyleSheet(Style.TEXT_BOX)
+        ed.freq_accepted.connect(
+            lambda hz, ed=ed: self.commit_requested.emit(ed, hz))
+        return ed
+
+    def setEditorData(self, editor, index) -> None:
+        pass   # строка-заготовка пустая — редактор открывается пустым
+
+    def updateEditorGeometry(self, editor, option, index) -> None:
+        editor.setGeometry(option.rect)
+
+    def eventFilter(self, obj, event) -> bool:
+        if not isinstance(obj, FreqLineEdit):
+            return super().eventFilter(obj, event)
+        if event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key == Qt.Key.Key_Escape:
+                self.cancel_requested.emit(obj)
+                return True
+            if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+                # Tab — как фокус-аут: иначе стандартный путь утащит
+                # сырой текст редактора в модель
+                self._m3_done_or_cancel(obj)
+                return True
+            # Enter и клавиши-суффиксы — редактору: FreqLineEdit сам
+            # коммитит через freq_accepted
+            return False
+        if event.type() == QEvent.Type.FocusOut:
+            self._m3_done_or_cancel(obj)
+            return True
+        return super().eventFilter(obj, event)
+
+    def _m3_done_or_cancel(self, editor: FreqLineEdit) -> None:
+        """Фокус-аут/Tab: коммит числа или отмена строки-заготовки.
+
+        isModified — правилось без Enter: коммитим с единицей поля
+        (у пустой заготовки это МГц). Без modified: пусто — отмена;
+        текст есть — коммит уже в пути (Enter/суффикс: clearFocus в
+        _commit срабатывает до emit) — здесь только гасим стандартный путь.
+        """
+        text = editor.text().strip()
+        if editor.isModified():
+            try:
+                hz = float(text.replace(',', '.')) * editor.enter_factor
+            except ValueError:
+                hz = None
+            if hz is not None and hz > 0:
+                self.commit_requested.emit(editor, hz)
+            else:
+                self.cancel_requested.emit(editor)
+            return
+        if not text:
+            self.cancel_requested.emit(editor)
+
+
 class Method3GuiMixin:
     """Миксин: секция «Метод измерений 3» — GUI и элементы секции."""
 
@@ -119,6 +190,7 @@ class Method3GuiMixin:
         self._m3_active_carrier: float | None = None
         self._m3_sounds: list[float] = []     # шаблон строк (частоты звуков)
         self._m3_check_busy = False   # повторный вход в проверку полноты
+        self._m3_snd_pending: QListWidgetItem | None = None  # «Добавить»
         # Полосы «Линии» на основном графике: создаём лениво при первом
         # показе — до сборки графика addItem роняет
         self._m3_sin_regions: list = []
@@ -376,6 +448,8 @@ class Method3GuiMixin:
              self._m3_snd_save_clicked, '_m3_snd_btn_save'),
             ('gui/icons/clear.png', 'Очистить список частот',
              self._m3_snd_clear_clicked, '_m3_snd_btn_clear'),
+            ('gui/icons/add.png', 'Добавить частоту в список',
+             self._m3_snd_add_clicked, '_m3_snd_btn_add'),
         ):
             b = QPushButton()
             b.setStyleSheet(Style.BUT_SQUARE)
@@ -388,6 +462,15 @@ class Method3GuiMixin:
         self._m3_sounds_list = M3SoundsList()
         self._m3_sounds_list.setStyleSheet(Style.LIST_BOX)
         self._m3_sounds_list.setFixedWidth(97)
+        self._m3_snd_delegate = M3SndFreqDelegate(self._m3_sounds_list)
+        self._m3_sounds_list.setItemDelegate(self._m3_snd_delegate)
+        self._m3_snd_delegate.commit_requested.connect(
+            self._m3_snd_commit_pending)
+        self._m3_snd_delegate.cancel_requested.connect(
+            self._m3_snd_cancel_pending)
+        # Закрытие редактора мимо наших сигналов — зачистка заготовки
+        self._m3_snd_delegate.closeEditor.connect(
+            self._m3_snd_list_editor_closed)
         self._m3_sounds_list.itemSelectionChanged.connect(
             self._m3_list_selection_changed)
         self._m3_sounds_list.delete_requested.connect(
@@ -527,9 +610,10 @@ class Method3GuiMixin:
         """Первое раскрытие: шаблон строк по METHOD3, список пуст.
 
         Список носителей наполняется только кнопкой «В измерения»
-        (или файлом); таблица показывает строки-звуки без значений —
-        пользователь видит структуру будущего измерения. Данные
-        настроек считаются верными — проверок при заливке нет.
+        (или кнопкой "Добавить") (или файлом, или кнопкой "ДобавитЬ");
+        таблица показывает строки-звуки без значений — пользователь видит
+        структуру будущего измерения. Данные настроек считаются верными —
+        проверок при заливке нет.
         """
         if self._m3_loaded:
             return

@@ -16,7 +16,7 @@ from datetime import datetime
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
-                             QTableWidgetItem)
+                             QTableWidgetItem, QAbstractItemDelegate)
 from pyqtgraph.exporters import ImageExporter
 
 from constants import MARKER_TRACES, TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
@@ -49,43 +49,47 @@ class Method3MeasMixin:
     # ------------------------------------------------------------------
 
     def _m3_snd_delete_requested(self) -> None:
-        """Delete в списке частот: удалить носитель и его данные.
+        """Delete в списке частот: удалить выделенные носители и их данные.
 
-        Вне прогона «Запуск» (замок _m3_snd_seq). Носитель удаляется
-        из списка и словаря данных; данные остальных носителей не
-        трогаются — ключом данных служит частота, индексы не важны.
-        Если удалён активный носитель, активным становится соседний
-        (следующий, у конца — предыдущий), иначе активность снимается.
+        Вне прогона «Запуск» (замок _m3_snd_seq). Удаляются все
+        выделенные строки (ExtendedSelection), а не только текущая;
+        данные стираются по частоте — ключу словаря, индексы не важны.
+        Если среди удалённых был активный носитель, активным становится
+        сосед на месте первой удалённой строки (у конца — последний
+        оставшийся), иначе активность сохранена.
         """
         if self._m3_snd_seq is not None:
             return
-        row = self._m3_sounds_list.currentRow()
-        if not 0 <= row < len(self._m3_carriers):
+        rows = sorted(
+            {i.row() for i in self._m3_sounds_list.selectedIndexes()})
+        rows = [r for r in rows if 0 <= r < len(self._m3_carriers)]
+        if not rows:
             return
-        freq = self._m3_carriers[row]
+        freqs = [self._m3_carriers[r] for r in rows]
+        if len(freqs) == 1:
+            text = (f'Удалить частоту {self._m1_fmt_mhz(freqs[0])} МГц '
+                    'и результаты её измерений?')
+        else:
+            text = (f'Удалить выбранные частоты ({len(freqs)} шт.)\n'
+                    'и результаты их измерений?')
         if QMessageBox.question(
-                self, 'Удаление частоты',
-                f'Удалить частоту {self._m1_fmt_mhz(freq)} МГц '
-                'и результаты её измерений?') \
+                self, 'Удаление частоты', text) \
                 is not QMessageBox.StandardButton.Yes:
             return
-
-        del self._m3_carrier_data[freq]
-        was_active = self._m3_active_carrier == freq
-        self._m3_sounds_list.takeItem(row)
-        del self._m3_carriers[row]
-
+        first_row = rows[0]
+        for r in reversed(rows):
+            freq = self._m3_carriers[r]
+            del self._m3_carrier_data[freq]
+            self._m3_sounds_list.takeItem(r)
+            if self._m3_active_carrier == freq:
+                self._m3_active_carrier = None
+            del self._m3_carriers[r]
         if not self._m3_carriers:
-            self._m3_active_carrier = None
             self._m3_fill_sounds_table(None)
             return
-        # Активный носитель: соседний на месте удалённого, у конца —
-        # предыдущий; если удаляли неактивный — активность сохранена
-        if was_active:
-            self._m3_active_carrier = self._m3_carriers[min(
-                row, len(self._m3_carriers) - 1)]
-            self._m3_sounds_list.setCurrentRow(
-                min(row, self._m3_sounds_list.count() - 1))
+        new_row = min(first_row, len(self._m3_carriers) - 1)
+        self._m3_active_carrier = self._m3_carriers[new_row]
+        self._m3_sounds_list.setCurrentRow(new_row)
 
     def _m3_snd_list_double_clicked(self, item) -> None:
         """Двойной клик по частоте списка: выделить и перестроить.
@@ -203,6 +207,83 @@ class Method3MeasMixin:
                     f'Содержимое строки: {txt!r}\nЗагрузка прервана.')
                 return None
         return rows
+
+    def _m3_snd_add_clicked(self) -> None:
+        """«Добавить»: новая строка списка носителей — сразу в редакторе.
+
+        Вне сканирования (_m3_seq) и прогона (_m3_snd_seq). Редактор —
+        FreqLineEdit делегата: Enter или клавиша-суффикс коммитят
+        частоту, Esc — отмена. Коммит вписывает в строку UserRole и
+        формат _m1_fmt_mhz — как делает «В измерения».
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        if self._m3_snd_pending is not None:
+            self._m3_snd_cancel_pending()   # недозакрытая заготовка — убрать
+        item = QListWidgetItem('')
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+        self._m3_sounds_list.addItem(item)
+        self._m3_snd_pending = item
+        self._m3_sounds_list.setCurrentItem(item)
+        self._m3_sounds_list.editItem(item)
+
+    def _m3_snd_commit_pending(self, editor, hz: float) -> None:
+        """Частота новой строки подтверждена — вписать носитель в список.
+
+        hz — герцы от FreqLineEdit; в список и данные — МГц. Дубликат
+        в списке — строка убирается и сообщается. После записи строка
+        теряет признак редактируемости и выделяется — таблица звуков
+        показывает её данные.
+        """
+        item = getattr(self, '_m3_snd_pending', None)
+        if item is None:
+            return   # повторный вызов после уже сделанного коммита
+        self._m3_snd_pending = None
+        f = hz / 1e6
+        if f in self._m3_carriers:
+            if editor is not None:
+                self._m3_snd_editor_close(editor)
+            row = self._m3_sounds_list.row(item)
+            if row >= 0:
+                self._m3_sounds_list.takeItem(row)
+            QMessageBox.warning(
+                self, _M3_TITLE,
+                f'Частота {self._m1_fmt_mhz(f)} МГц уже есть в списке.')
+            return
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        item.setText(self._m1_fmt_mhz(f))
+        item.setData(Qt.ItemDataRole.UserRole, f)
+        self._m3_carriers.append(f)
+        self._m3_carrier_data[f] = [[None, None] for _ in self._m3_sounds]
+        if editor is not None:
+            self._m3_snd_editor_close(editor)
+        self._m3_sounds_list.setCurrentItem(item)
+        self._m3_sounds_list.setFocus()
+
+    def _m3_snd_cancel_pending(self, editor=None) -> None:
+        """Убрать строку-заготовку без частоты: Esc, фокус-аут пустого,
+        закрытие редактора мимо коммита."""
+        item = getattr(self, '_m3_snd_pending', None)
+        if item is None:
+            return
+        self._m3_snd_pending = None
+        if editor is not None:
+            self._m3_snd_editor_close(editor)
+        row = self._m3_sounds_list.row(item)
+        if row >= 0:
+            self._m3_sounds_list.takeItem(row)
+        self._m3_sounds_list.setFocus()
+
+    def _m3_snd_editor_close(self, editor) -> None:
+        """Закрыть редактор строки: Revert — модель уже записана миксином."""
+        self._m3_snd_delegate.closeEditor.emit(
+            editor, QAbstractItemDelegate.EndEditHint.RevertModelCache)
+
+    def _m3_snd_list_editor_closed(self, editor, hint) -> None:
+        """Редактор закрылся штатным путём Qt (мимо наших сигналов):
+        строка-заготовка без частоты — убрать. После коммита и отмены
+        pending уже пуст — тихий выход."""
+        self._m3_snd_cancel_pending()
 
     # ------------------------------------------------------------------
     # Таблица звуков и список: отображение и правка
@@ -896,6 +977,7 @@ class Method3MeasMixin:
         self._m3_snd_btn_open.setEnabled(not locked)
         self._m3_snd_btn_save.setEnabled(not locked)
         self._m3_snd_btn_clear.setEnabled(not locked)
+        self._m3_snd_btn_add.setEnabled(not locked)
         self.but_sound_on.setEnabled(not locked)
         self._m3_snd_btn_play.setText(
             'Стоп' if locked else 'Запуск измерения')
