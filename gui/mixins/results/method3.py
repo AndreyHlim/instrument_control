@@ -51,10 +51,12 @@ class Method3ResultsMixin:
         if not self._m3_sin_regions:
             # Ленивое создание: до сборки графика addItem роняет
             brush = pg.mkBrush(0, 200, 0, 60)   # полупрозрачный зелёный
+            pen = pg.mkPen(style=Qt.PenStyle.NoPen)   # рамки нет
             for _ in range(2):
                 reg = pg.LinearRegionItem(
                     orientation='vertical', movable=False,
-                    brush=brush, hoverBrush=brush)
+                    brush=brush, hoverBrush=brush,
+                    pen=pen, hoverPen=pen)
                 self.plotWidget.addItem(reg)
                 self._m3_sin_regions.append(reg)
 

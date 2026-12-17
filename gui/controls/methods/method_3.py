@@ -12,9 +12,8 @@ SECTION_M3_MID и SECTION_M3_BOTTOM. SECTION_M3_BOTTOM — заголовок
 """
 
 from constants import TRACE_ACC
-from gui.styles import Style
 from gui.mixins.methods.settings import METHOD3
-
+from gui.styles import Style
 
 SECTION_M3 = [
     {

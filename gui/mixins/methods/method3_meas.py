@@ -12,17 +12,18 @@ import math
 import os
 import time
 from datetime import datetime
-from gui.mixins.methods import calibration
+
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
                              QTableWidgetItem)
 from pyqtgraph.exporters import ImageExporter
 
-from constants import TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
+from constants import MARKER_TRACES, TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
+from gui.mixins.methods import calibration
 from gui.mixins.methods.method3 import _M3_TITLE
-from gui.mixins.methods.settings import METHOD3
 from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
+from gui.mixins.methods.settings import METHOD3
 from gui.styles import plot_export_color
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
@@ -815,7 +816,65 @@ class Method3MeasMixin:
             trig.trigger_fired.connect(self._m3_snd_on_trigger)
         self._ensure_unpaused()
         self._m3_snd_lock_ui(True)
+        # На скриншотах прогона должен быть только маркер 1: все
+        # маркеры гасятся — тем же путём, что кнопка «All off»
+        self._on_all_off()
         self._m3_snd_carrier(0)
+
+    def _m3_snd_marker_to_sideband(self, freq_hz: float) -> None:
+        """Маркер М1 — на трассу 1, на частоту боковой полосы, с которой
+        снято значение второго столбца (ставится до снимка PNG — виден
+        на скриншоте).
+
+        Маркер создаётся лениво — как при клике по кнопке М1: clicked
+        от программного setChecked не срабатывает, активность — хелпером.
+        Второй маркер на снимке не нужен — прячется при каждом вызове.
+        Auto Peak и Hold выключаются: оба сразу бы вернули маркер на
+        пик основной трассы / сдвинули по сетке видимого окна.
+        """
+        entry = self._marker_entries[1]
+        self._disable_autopeak(1)
+        if entry['hold']:
+            self.chk_mrk_hold.blockSignals(True)
+            self.chk_mrk_hold.setChecked(False)
+            self.chk_mrk_hold.blockSignals(False)
+            entry['hold'] = False
+        # Источник пика/значений маркера — Трасса 1 (индекс 2).
+        # setCurrentText триггерит _on_mrk_trace_changed, тот запишет
+        # entry['trace_idx'] = 2 и обновит легенду — безвредно
+        if entry['trace_idx'] != 2:
+            self.combo_mrk_trace.setCurrentText(MARKER_TRACES[1])
+        if entry['line'] is None:
+            # Ленивое создание — как ветка checked=True у кнопки М1
+            self._marker_btns[2].setChecked(False)
+            self._marker_btns[1].setChecked(True)
+            self._activate_marker(1)
+            x_min, x_max = self._current_x_min, self._current_x_max
+            if x_min is not None and entry['freq'] is None:
+                entry['freq'] = x_min + entry['frac'] * (x_max - x_min)
+            self._create_marker_item(1)
+        entry['line'].setVisible(True)
+        entry['label'].setVisible(True)
+        other = self._marker_entries[2]
+        if other['line'] is not None and other['line'].isVisible():
+            other['line'].setVisible(False)
+            other['label'].setVisible(False)
+            self._marker_btns[2].setChecked(False)
+        self._move_marker_to(1, freq_hz)
+
+    def _m3_snd_title_set(self) -> None:
+        """Заголовок над полотном на время прогона: «Частота … МГц,
+        Звук … Гц» — тот же формат, что у имени скриншота.
+
+        setTitle у plotItem, а не сценический TextItem: экспорт PNG
+        рендерит plotItem, и заголовок внутри него гарантированно
+        попадает в снимок. Скрывается в _m3_snd_finish.
+        """
+        seq = self._m3_snd_seq
+        f_nom = int(round(seq['carriers'][seq['ci']]))
+        f_snd = int(round(self._m3_sounds[seq['si']]))
+        self.plotWidget.plotItem.setTitle(
+            f'Частота {f_nom} МГц, Звук {f_snd} Гц')
 
     def _m3_snd_stop_clicked(self) -> None:
         """Стоп прогона — тот же эффект, что повторный клик по «Запуск»."""
@@ -893,7 +952,8 @@ class Method3MeasMixin:
         self._send_cmd(f'set_cf:{seq["cf_hz"]:.0f}')
         seq['si'] = 0
         seq['stamp'] = time.monotonic()
-        self._m3_snd_sweep1()   # шаг 3 ТЗ
+        self._m3_snd_sweep1()
+        self._m3_snd_title_set()
         self.on_rfgen_freq_changed(f_nom * 1e6)
 
     def _m3_snd_start_sound(self) -> None:
@@ -919,6 +979,7 @@ class Method3MeasMixin:
         self._m3_snd_audio_freq(f_snd)
         self._m3_snd_audio_output(False)   # шаг 6.2 ТЗ
         self._send_cmd(f'set_span:{f_snd * 5.0:.0f}')
+        self._m3_snd_title_set()
         seq['tries'] = 0
         seq['stamp'] = time.monotonic()
         self._m3_snd_sweep1()   # шаг 6.3 ТЗ
@@ -1211,6 +1272,7 @@ class Method3MeasMixin:
         self._m3_snd_trace(1, TRACE_HOLD)
         freqs, levels = self._trace_data_for_peak(2)
         value = float('nan')
+        seq['sb_hz'] = None          # каждый звук — своя полоса
         if freqs is not None and levels is not None and len(levels):
             seq['bf'] = np.asarray(freqs, dtype=float)
             value = self._m3_snd_core_value(
@@ -1218,6 +1280,8 @@ class Method3MeasMixin:
         else:
             seq['bf'] = None
         self._m3_snd_write_cell(1, value)
+        if seq.get('sb_hz') is not None:
+            self._m3_snd_marker_to_sideband(seq['sb_hz'])
         # Сохранение PNG+JSON перед переходом к следующей строке
         self._m3_snd_snapshot()
         self._m3_snd_trace(1, TRACE_OFF)
@@ -1364,8 +1428,9 @@ class Method3MeasMixin:
         if bf is None:
             return float('nan')
 
-        def band_core(sign: float) -> tuple[np.ndarray, float] | None:
-            """Ядро полосы стороны sign: (значения, максимум) или None."""
+        def band_core(sign: float) -> tuple[np.ndarray, np.ndarray,
+                                            float] | None:
+            """Ядро полосы стороны sign: (значения, частоты, знак) или None."""
             fc_sb = fc + sign * fs_hz
             sel = np.abs(bf - fc_sb) <= half
             if not sel.any():
@@ -1377,12 +1442,12 @@ class Method3MeasMixin:
                 return None
             lv, sub = lv[ok], sub[ok]
             incore = np.abs(sub - fc_sb) <= core_half
-            core = lv[incore] if incore.any() \
-                else lv[[int(np.argmin(np.abs(sub - fc_sb)))]]
+            if incore.any():
+                core, sub = lv[incore], sub[incore]
             core = core[np.isfinite(core)]
             if core.size == 0:
                 return None
-            return core, float(core.max())
+            return core, sub, sign
 
         if phase == 'off':
             best = None   # (core-массив, максимум, знак стороны)
@@ -1390,7 +1455,8 @@ class Method3MeasMixin:
                 res = band_core(sign)
                 if res is None:
                     continue
-                core, vmax = res
+                core, sub = res[0], res[1]
+                vmax = float(core.max())   # ядро уже без NaN
                 if best is None or vmax > best[1]:
                     best = (core, vmax, sign)
             if best is None:
@@ -1407,7 +1473,18 @@ class Method3MeasMixin:
                     break
         if res is None:
             return float('nan')
-        return self._m3_snd_agg(res[0], seq.get('s_kind', 'max'))
+        core, sub = res[0], res[1]
+        agg = self._m3_snd_agg(core, seq.get('s_kind', 'max'))
+        # Маркер — на бин, где достигается агрегат: max → argmax,
+        # min → argmin, aver → ближайший по значению к среднему
+        if seq.get('s_kind', 'max') == 'max':
+            i = int(np.argmax(core))
+        elif seq.get('s_kind', 'max') == 'min':
+            i = int(np.argmin(core))
+        else:
+            i = int(np.argmin(np.abs(core - agg)))
+        seq['sb_hz'] = float(sub[i])   # где реально снято значение
+        return agg
 
     @staticmethod
     def _m3_snd_agg(vals: np.ndarray, kind: str) -> float:
@@ -1468,6 +1545,7 @@ class Method3MeasMixin:
         if seq is None:
             return
         self._m3_snd_seq = None
+        self.plotWidget.plotItem.setTitle(None)
         worker = self._trace_worker
         if worker is not None:
             for sig, slot in ((worker.state_ready, self._m3_snd_on_frame),
