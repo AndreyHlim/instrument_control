@@ -327,6 +327,13 @@ SECTION_TRACES = [
                 'stretch': 1,
                 'style': Style.CHECKBOX,
             },
+            {
+                'type': 'label',
+                'key': 'sw_main',
+                'text': '',
+                'style': Style.SWATCH_MAIN,
+                'stretch': 0,
+            },
         ]
     },
     {
@@ -354,6 +361,13 @@ SECTION_TRACES = [
                 'stretch': 0,
                 'style': Style.BUT_SQUARE,
             },
+            {
+                'type': 'label',
+                'key': 'sw_trc_1',
+                'text': '',
+                'style': Style.SWATCH_TRC_1,
+                'stretch': 0,
+            },
         ]
     },
     {
@@ -380,6 +394,13 @@ SECTION_TRACES = [
                 "icon": "gui/icons/refresh.png",
                 'stretch': 0,
                 'style': Style.BUT_SQUARE,
+            },
+            {
+                'type': 'label',
+                'key': 'sw_trc_2',
+                'text': '',
+                'style': Style.SWATCH_TRC_2,
+                'stretch': 0,
             },
         ]
     },

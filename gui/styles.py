@@ -589,6 +589,37 @@ class Style(StrEnum):
     MARKER_LABEL_TEXT_COLOR = C['marker_label_text']
     M1_ROW_HIGHLIGHT = C['m1_row_highlight']
 
+    # --- Квадраты-индикаторы цвета трасс (секция Traces) ---------------
+    # Некликабельная метка размером BUT_SQUARE (18×18) с заливкой
+    # цветом соответствующей кривой на графике
+    SWATCH_MAIN = (
+        "QLabel {"
+        f"background-color: {MAIN_TRACE_COLOR};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 1px;"
+        "min-height: 18px; max-height: 18px;"
+        "min-width: 18px; max-width: 18px;"
+        "}"
+    )
+    SWATCH_TRC_1 = (
+        "QLabel {"
+        f"background-color: {ACC_TRACE_COLOR_1};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 1px;"
+        "min-height: 18px; max-height: 18px;"
+        "min-width: 18px; max-width: 18px;"
+        "}"
+    )
+    SWATCH_TRC_2 = (
+        "QLabel {"
+        f"background-color: {ACC_TRACE_COLOR_2};"
+        f"border: 1px solid {BORDER_CTRL_COLOR};"
+        "border-radius: 1px;"
+        "min-height: 18px; max-height: 18px;"
+        "min-width: 18px; max-width: 18px;"
+        "}"
+    )
+
     # --- Цвета меток графика ------------------------------------------------
 
     PLOT_LABEL_COLOR = C['plot_label_color']
