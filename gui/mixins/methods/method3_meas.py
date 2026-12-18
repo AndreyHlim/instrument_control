@@ -33,7 +33,7 @@ _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 # ------------------------------------------------------------------
 
 _M3_SND_SWEEPS = 10         # развёрток на пакет: усреднение ведёт прибор
-_M3_SND_AUD_ON_WAIT_MS = 1200  # выдержка после ВКЛЮЧЕНИЯ звука
+_M3_SND_AUD_ON_WAIT_MS = 300  # выдержка после ВКЛЮЧЕНИЯ звука
 _M3_SND_STALL_MS = 5000     # watchdog: кадры не приходят дольше — стоп
 _M3_SND_CORE_FRAC = 0.30
 _M3_SND_SETTLE_MS = 500  # выдержка после set_cf перед контрольной развёрткой
@@ -1545,20 +1545,23 @@ class Method3MeasMixin:
                 return float('nan')
             seq['side'] = best[2]
             return self._m3_snd_agg(best[0], seq.get('n_kind', 'aver'))
-        # Фаза 'on': та же полоса (та же сторона), что выбрала off
-        sign = seq.get('side')
-        res = band_core(sign) if sign is not None else None
-        if res is None:
-            for s in (-1.0, 1.0):
-                res = band_core(s)
-                if res is not None:
-                    break
-        if res is None:
+        # Фаза 'on': максимум ядра среди ОБЕИХ сторон (по ТЗ вторая
+        # колонка не привязана к стороне, выбранной фазой 'off')
+        best = None   # (значение, core, sub, знак стороны)
+        for s in (-1.0, 1.0):
+            res = band_core(s)
+            if res is None:
+                continue
+            core, sub = res[0], res[1]
+            agg = self._m3_snd_agg(core, seq.get('s_kind', 'max'))
+            if best is None or agg > best[0]:
+                best = (agg, core, sub, s)
+        if best is None:
             return float('nan')
-        core, sub = res[0], res[1]
-        agg = self._m3_snd_agg(core, seq.get('s_kind', 'max'))
-        # Маркер — на бин, где достигается агрегат: max → argmax,
-        # min → argmin, aver → ближайший по значению к среднему
+        agg, core, sub, sign = best
+        seq['side'] = sign   # сторона снимка — та же, что у значения
+        # Маркер — на бин агрегата: max → argmax, min → argmin,
+        # aver → ближайший по значению к среднему
         if seq.get('s_kind', 'max') == 'max':
             i = int(np.argmax(core))
         elif seq.get('s_kind', 'max') == 'min':
