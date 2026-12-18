@@ -58,7 +58,7 @@ def main():
     from gui.main_window import MainWindow, apply_window_bg
     apply_window_bg(app)
     win = MainWindow()
-    win.setWindowTitle('Палитра')
+    win.setWindowTitle('Палитра СИ')
     win.show()
     sys.exit(app.exec())
 
