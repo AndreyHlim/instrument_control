@@ -31,16 +31,17 @@ gui.mixins.results.method3 — графики (полосы «Линии», кр
 import math
 import os
 
-from PyQt6.QtCore import Qt, pyqtSignal, QEvent
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QHBoxLayout, QHeaderView, QListWidget,
-                             QMessageBox, QPushButton, QSizePolicy,
-                             QTableWidget, QTableWidgetItem, QVBoxLayout,
-                             QWidget, QStyledItemDelegate, QListWidgetItem)
-from gui.controls.controls import FreqLineEdit
+                             QListWidgetItem, QMessageBox, QPushButton,
+                             QSizePolicy, QStyledItemDelegate, QTableWidget,
+                             QTableWidgetItem, QVBoxLayout, QWidget)
+
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
+from gui.controls.controls import FreqLineEdit
 from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM, SECTION_M3_MID,
                                            SECTION_M3_SND)
 from gui.mixins.methods.settings import METHOD3, NAMES_METHODS

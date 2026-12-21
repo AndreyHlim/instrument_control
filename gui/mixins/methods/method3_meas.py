@@ -15,8 +15,8 @@ from datetime import datetime
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (QFileDialog, QListWidgetItem, QMessageBox,
-                             QTableWidgetItem, QAbstractItemDelegate)
+from PyQt6.QtWidgets import (QAbstractItemDelegate, QFileDialog,
+                             QListWidgetItem, QMessageBox, QTableWidgetItem)
 from pyqtgraph.exporters import ImageExporter
 
 from constants import MARKER_TRACES, TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
@@ -24,7 +24,7 @@ from gui.mixins.methods import calibration
 from gui.mixins.methods.method3 import _M3_TITLE
 from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
 from gui.mixins.methods.settings import METHOD3
-from gui.styles import plot_export_color
+from gui.styles import Style, plot_export_color
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 
@@ -804,19 +804,54 @@ class Method3MeasMixin:
         else:
             sel_rows = list(range(len(self._m3_carriers)))
 
-        if w['m3_snd_select'].isChecked():
-            qtext = (f'Измерить {len(sel_rows)} из '
-                     f'{len(self._m3_carriers)} частот\nпо звуковым частотам '
-                     f'в количестве {len(self._m3_sounds)} шт.?\n'
-                     'Существующие результаты будут перезаписаны '
-                     '(в том числе и скриншоты)')
+        # Сводка настроек вместо короткого «Да/Нет» — как в методах 1 и 2
+        freqs_str = (f'Только выделенные ({len(sel_rows)} шт.)'
+                     if w['m3_snd_select'].isChecked()
+                     else f'Весь список ({len(sel_rows)} шт.)')
+        folder_line = (f'Папка:\t\t'
+                       f'{os.path.join(self.work_dir(), _M3_SND_DIR)}\n')
+        # Источник звука: триггер-режим — внешний; иначе — выбранная
+        # радиокнопка секции генератора НЧ. Уровень — из tb_lvl_sound
+        if self._m3_snd_trig:
+            src_txt = 'внешний акустический сигнал'
+            lvl_txt = ''
         else:
-            qtext = (f'Измерить {len(self._m3_carriers)} частот по звуковым '
-                     f'частотам в количестве {len(self._m3_sounds)} шт.?\n'
-                     'Существующие результаты будут перезаписаны '
-                     '(в том числе и скриншоты)')
-        ans = QMessageBox.question(self, _M3_TITLE, qtext)
-        if ans != QMessageBox.StandardButton.Yes:
+            w_sg = getattr(self, 'sec_singen', None)
+            src_txt = '—'
+            if w_sg is not None:
+                sw = w_sg.widgets
+                src_txt = ('IP генератор'
+                           if sw['radio_src_ext'].isChecked()
+                           else 'Аудиовыход ПК')
+            lvl = getattr(self, 'tb_lvl_sound', None)
+            lvl_txt = f', {lvl.value():g} В' if lvl is not None else ''
+        gen_line = f'{src_txt}{lvl_txt}'
+        text = (
+            f'Запуск измерений по частотам.\n\nИзмерение сигнала:\n'
+            f'Накоплений:\t{int(w["m3_snd_s_count"].value())} трассы '
+            f'{w["m3_snd_s_acc"].currentText()}\n'
+            f'Измерение шума:\n'
+            f'Накоплений:\t{int(w["m3_snd_n_count"].value())} трассы '
+            f'{w["m3_snd_n_acc"].currentText()}\n\n'
+            f'Детектор:\t{self.combo_det.currentText() or "—"}\n'
+            f'RBW:\t\t{rbw_hz:g} Гц\n'
+            f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
+            f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
+            f'Калибровка:\t{self.transducer.currentText().strip() or "—"}\n'
+            f'{folder_line}'
+            f'Частоты:\t{freqs_str}\n'
+            f'Источник звука: {gen_line}\n\n'
+            'Если в папке уже есть файлы результата, они будут '
+            'перезаписаны (в том числе скриншоты).\n'
+            'Приступить?')
+        box = QMessageBox(self)
+        box.setWindowTitle(_M3_TITLE)
+        box.setText(text)
+        box.setStyleSheet(Style.DIALOG_BOX)
+        box.setStandardButtons(QMessageBox.StandardButton.Yes
+                               | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
             return
 
         if not getattr(self, '_rfgen_out_on', False):
@@ -1058,8 +1093,8 @@ class Method3MeasMixin:
         if sec is not None and hasattr(sec, 'set_expanded'):
             sec.set_expanded(True)   # шаг 6.1 ТЗ: раскрыть секцию НЧ
         self._m3_snd_trace(1, TRACE_ON)
-        self._m3_snd_audio_freq(f_snd)
         self._m3_snd_audio_output(False)   # шаг 6.2 ТЗ
+        self._m3_snd_audio_freq(f_snd)
         self._send_cmd(f'set_span:{f_snd * 5.0:.0f}')
         self._m3_snd_title_set()
         seq['tries'] = 0
