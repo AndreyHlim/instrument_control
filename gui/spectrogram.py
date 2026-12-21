@@ -29,6 +29,13 @@ class Waterfall(QWidget):
                (или классовыми константами COLOR_VMIN/COLOR_VMAX).
     """
     MODE_LIVE = 'live'
+    MODE_DATA = 'data'
+
+    # --- Режим data (история накопленных трасс) ---
+    DATA_MAX_ROWS = 20000    # предел истории data, строк
+    DATA_SCROLL_ROWS = 10    # строк за один оборот колеса
+    DATA_LEVEL_LIMIT = 1e20  # уровни выше — служебный мусор прибора → NaN
+    DATA_ROWS = 40         # высота окна данных (у live — ROWS)
 
     # --- Настройка ---
     MODE = MODE_LIVE
@@ -54,6 +61,7 @@ class Waterfall(QWidget):
     LVL_BTN_TOP = 1     # отступ кнопки от верхней кромки водопада, px
 
     scaleChanged = pyqtSignal(float, float, bool)  # vmin, vmax, ручная?
+    rowClicked = pyqtSignal(float)   # частота строки, МГц (клик в data)
 
     def __init__(self, main_plot=None, parent=None):
         super().__init__(parent)
@@ -66,6 +74,18 @@ class Waterfall(QWidget):
         self._sync_pending = False   # пересинхронизация уже запланирована
         self._region = None     # активный редактор уровней (LinearRegionItem)
         self._region_applying = False  # защита от петли «регион → спинбоксы»
+
+        # --- Режимы live/data ---
+        self._mode = self.MODE          # текущий режим отображения
+        self._data_buf = None           # история data: (DATA_MAX_ROWS, cols)
+        self._data_n = 0                # строк в истории сейчас
+        self._data_top = self.DATA_ROWS - 1   # индекс верхней строки окна
+        self._data_follow = True        # окно следует за свежими строками
+        self._mode_btn = None
+
+        self._data_freqs: list[float | None] = []   # частота строки, МГц
+        self._pending_freq_mhz: float | None = None  # запомнено в live
+        self._carrier_row: int | None = None   # строка несущей в data
 
         self._lay = QGridLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -103,6 +123,7 @@ class Waterfall(QWidget):
         if self.CONTROLS:
             self._make_controls()
             self._make_level_btn()
+            self._make_mode_btn()
 
         # Держать поля синхронными при любом изменении размеров
         if self._main_plot is not None:
@@ -112,6 +133,21 @@ class Waterfall(QWidget):
             QTimer.singleShot(0, self._sync_margins)  # после первого показа
 
         self._img.setLookupTable(self._make_lut())
+
+        # Линия несущей (data): горизонтальная пунктирная поверх полотна
+        self._carrier_line = pg.InfiniteLine(
+            angle=0, movable=False,
+            pen=pg.mkPen(Style.WATERFALL_MARKER_COLOR, width=1,
+                         style=Qt.PenStyle.DashLine))
+        self._carrier_line.setZValue(10)
+        self._carrier_line.setVisible(False)
+        self.plot.addItem(self._carrier_line)
+        # Подпись несущей — поверх верхней кромки водопада
+        self._carrier_lbl = pg.TextItem(
+            text='', color=Style.WATERFALL_MARKER_COLOR, anchor=(1, 0))
+        self.plot.scene().addItem(self._carrier_lbl)
+        self._carrier_lbl.setVisible(False)
+        vb.sigResized.connect(self._place_carrier_lbl)
 
     # ------------------------------------------------------------------
     # Панель Min/Max шкалы цветов (слева от водопада)
@@ -247,7 +283,7 @@ class Waterfall(QWidget):
             self._ctrl.setVisible(False)
 
     # ------------------------------------------------------------------
-    # Кнопка редактора уровней: жизнь в секции «Водопад»
+    # Управляющие кнопки: жизнь в секции «Водопад»
     # ------------------------------------------------------------------
     def _make_level_btn(self) -> None:
         """Кнопка редактора уровней водопада.
@@ -270,6 +306,40 @@ class Waterfall(QWidget):
         btn.hide()   # покажет _place_level_btn после первого расчёта полей
         self._lvl_btn = btn
         QTimer.singleShot(0, self._place_level_btn)
+
+    def _make_mode_btn(self) -> None:
+        """Кнопка режима водопада (live/data) — под кнопкой уровней.
+
+        Приём тот же, что у кнопки уровней: настоящий родитель — секция
+        водопада (set_level_btn_host), позиция — дорожка колонки кнопок
+        основного графика. checked = data; иконка показывает текущий
+        режим. Иконки: gui/icons/waterfall_life.png и waterfall_data.png.
+        """
+        btn = QToolButton(self)
+        btn.setObjectName('but_wf_mode')
+        btn.setCheckable(True)
+        btn.setChecked(False)   # старт в live
+        btn.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        btn.setStyleSheet(Style.BUT_ICON)
+        btn.setToolTip('Водопад: live — кадры в реальном времени;\n'
+                       'data — история накопленных трасс (скан метода 3),\n'
+                       'прокрутка колесом мыши')
+        btn.setIconSize(QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        btn.toggled.connect(self._on_mode_toggled)
+        self._mode_btn = btn
+        self._update_mode_icon()
+        btn.hide()   # покажет _place_level_btn
+        QTimer.singleShot(0, self._place_level_btn)
+
+    def _update_mode_icon(self) -> None:
+        """Иконка кнопки режима = текущий режим."""
+        name = ('waterfall_data.png' if self._mode == self.MODE_DATA
+                else 'waterfall_life.png')
+        self._mode_btn.setIcon(
+            QIcon(resource_path(f'gui/icons/{name}')))
+
+    def _on_mode_toggled(self, checked: bool) -> None:
+        self.set_mode(self.MODE_DATA if checked else self.MODE_LIVE)
 
     def _on_level_btn_toggled(self, checked: bool) -> None:
         """Кнопка включает/выключает редактор; клик мимо полосы
@@ -305,19 +375,22 @@ class Waterfall(QWidget):
         btn.setVisible(self.isVisible())
         btn.raise_()
 
-    def set_level_btn_host(self, host) -> None:
-        """Переподчинить кнопку секции водопада.
+        m = getattr(self, '_mode_btn', None)
+        if m is not None:
+            m.setGeometry(x, y + PLOT_BTN_SIZE + PLOT_BTN_GAP,
+                          PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+            m.setVisible(self.isVisible())
+            m.raise_()
 
-        Секция шире водопада на правый отступ, поэтому кнопка-потомок
-        секции не клипается его границей — приём тот же, что у колонки
-        кнопок основного графика (плавающий QWidget внутри широкого
-        контейнера). Жизнь кнопки (показ/скрытие при сворачивании
-        секции, перемещение при перекомпоновке) Qt делает сам.
-        """
+    def set_level_btn_host(self, host) -> None:
+        """Переподчинить кнопки секции водопада (уровни + режим)."""
         if getattr(self, '_lvl_btn', None) is None:
             return
         self._lvl_btn.setParent(host)
         self._lvl_btn.show()          # setParent прячет виджет — вернём
+        if getattr(self, '_mode_btn', None) is not None:
+            self._mode_btn.setParent(host)
+            self._mode_btn.show()
         QTimer.singleShot(0, self._place_level_btn)
 
     def showEvent(self, ev) -> None:
@@ -327,9 +400,10 @@ class Waterfall(QWidget):
 
     def hideEvent(self, ev) -> None:
         super().hideEvent(ev)
-        btn = getattr(self, '_lvl_btn', None)
-        if btn is not None:
-            btn.hide()   # секция спрятала водопад — кнопка-сиблинг тоже
+        for attr in ('_lvl_btn', '_mode_btn'):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.hide()   # секция спрятала водопад — кнопки-сиблинги тоже
 
     # ------------------------------------------------------------------
     # Синхронизация полей водопада с графиком
@@ -462,8 +536,8 @@ class Waterfall(QWidget):
             levels: уровни, дБ (тот же массив, что уходит на кривую).
             vmin/vmax: границы шкалы этого кадра; None — не проверять.
         """
-        if self.MODE != self.MODE_LIVE:
-            return
+        if self._mode != self.MODE_LIVE:
+            return   # data: кадры PlotWidget live-кадр не рисуют
         if levels is None or len(levels) == 0:
             return
 
@@ -619,6 +693,13 @@ class Waterfall(QWidget):
         случилось — выключает редактор. Событие при этом не съедается:
         график панирует, таблицы получают клики как обычно.
         """
+        # Колесо в data над полотном водопада — прокрутка истории
+        if self._mode == self.MODE_DATA and obj is self.plot.viewport():
+            if ev.type() == QEvent.Type.Wheel:
+                return self._on_data_wheel(ev)
+            if (ev.type() == QEvent.Type.MouseButtonPress
+                    and ev.button() == Qt.MouseButton.LeftButton):
+                return self._on_data_click(ev)
         if self._region is None:
             return super().eventFilter(obj, ev)
         try:
@@ -648,6 +729,26 @@ class Waterfall(QWidget):
         except RuntimeError:
             # График уничтожен, а фильтры ещё числятся — молча отпускаем
             return False
+
+    def _on_data_click(self, ev) -> bool:
+        """Клик по водопаду в data: строка под курсором → сигнал окну.
+
+        Y клика маппится в координаты оси Y — это индексы буфера истории
+        (срез окна лежит на своих индексах). Строка без частоты
+        (live-перенос, пустая зона внизу) — клик молча съедается.
+        Событие съедается всегда: пан/зум в data не нужны.
+        """
+        vb = self.plot.getPlotItem().getViewBox()
+        scene = self.plot.mapToScene(ev.position().toPoint())
+        row = int(vb.mapSceneToView(scene).y())
+        n1 = self._data_top + 1
+        n0 = max(0, n1 - self.DATA_ROWS)
+        if row < n0 or row >= min(n1, self._data_n):
+            return True
+        f = self._data_freqs[row]
+        if f is not None:
+            self.rowClicked.emit(f)
+        return True
 
     def _on_global_press(self, obj, ev) -> bool:
         """Нажатие ЛКМ где угодно: гасить редактор вне его полосы.
@@ -694,3 +795,299 @@ class Waterfall(QWidget):
             return QRect(top_left, r.size())
         except RuntimeError:
             return None
+
+# ------------------------------------------------------------------
+    # Режимы: live / data
+    # ------------------------------------------------------------------
+    def set_mode(self, mode: str) -> None:
+        """Переключить режим водопада: live ↔ data.
+
+        live — строки добавляются по кадрам PlotWidget (как раньше);
+        data — показывается накопленная история add_data_frame
+        (накопленные трассы сканов, например метода 3), колесо мыши
+        прокручивает окно истории. История копится независимо от
+        режима; первое переключение в data переносит в неё текущий
+        live-буфер — полотно не пустое. Повторный вызов с тем же
+        режимом — тихий выход.
+        """
+        if mode not in (self.MODE_LIVE, self.MODE_DATA):
+            return
+        if mode == self._mode:
+            return
+        self._mode = mode
+        vb = self.plot.getPlotItem().getViewBox()
+        cols = self._buf.shape[1] if self._buf is not None else None
+        if mode == self.MODE_DATA:
+            self.plot.viewport().installEventFilter(self)
+            if cols is not None:
+                self._data_ensure(cols)
+                if self._data_n == 0:
+                    # Хронология сохранена: buf[0] — старейшая строка,
+                    # buf[ROWS-1] — свежая, тот же порядок, что в live
+                    filled = ~np.isnan(self._buf).all(axis=1)
+                    n = int(filled.sum())
+                    if n:
+                        self._data_buf[:n] = self._buf[filled]
+                        self._data_n = n
+                        self._data_freqs = [None] * n   # live без частоты
+            self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
+            self._data_follow = True
+            self._data_limits()
+            self._data_show()
+            # Запомненный в live запрос: окно сразу на нужную частоту
+            pend = self._pending_freq_mhz
+            self._pending_freq_mhz = None
+            if pend is not None:
+                self.show_freq(pend)
+        else:
+            self.plot.viewport().removeEventFilter(self)
+            self._carrier_hide()
+            if cols is not None:
+                vb.setLimits(xMin=0, xMax=cols, yMin=0, yMax=self.ROWS)
+                vb.setRange(xRange=(0, cols), yRange=(0, self.ROWS),
+                            padding=0)
+                self._img.setImage(self._buf, autoLevels=False)
+                self._img.setRect(QRectF(0, 0, cols, self.ROWS))
+        if self._mode_btn is not None:
+            self._mode_btn.blockSignals(True)
+            self._mode_btn.setChecked(mode == self.MODE_DATA)
+            self._mode_btn.blockSignals(False)
+            self._update_mode_icon()
+
+    def _data_ensure(self, cols: int) -> None:
+        """История data: создать или пересоздать под текущую ширину.
+
+        Смена числа точек прибора — редкое событие: история
+        ресемплируется по колонкам тем же механизмом, что _resample_buffer.
+        """
+        if self._data_buf is not None and self._data_buf.shape[1] == cols:
+            return
+        old, old_n = self._data_buf, self._data_n
+        self._data_buf = np.full((self.DATA_MAX_ROWS, cols), np.nan,
+                                 dtype=np.float32)
+        if old is not None and old_n:
+            filled = old[:old_n]
+            idx = np.linspace(0, filled.shape[1] - 1, cols)
+            lo = np.clip(idx.astype(int), 0, filled.shape[1] - 1)
+            hi = np.minimum(lo + 1, filled.shape[1] - 1)
+            frac = (idx - lo).astype(np.float32)
+            self._data_buf[:old_n] = (filled[:, lo] * (1.0 - frac)
+                                      + filled[:, hi] * frac)
+
+    def _data_limits(self) -> None:
+        """Пределы прокрутки data: окно не выходит за историю."""
+        if self._data_buf is None:
+            return
+        vb = self.plot.getPlotItem().getViewBox()
+        vb.setLimits(xMin=0, xMax=self._data_buf.shape[1],
+                     yMin=0, yMax=max(self._data_n, self.DATA_ROWS))
+
+    def _data_show(self) -> None:
+        """Показать окно истории data: срез буфера → ImageItem.
+
+        Окно — self.DATA_ROWS строк, верхушка — self._data_top.
+        Свежие строки сверху: rect ставит срез на свои индексы оси Y.
+        """
+        if self._data_buf is None:
+            return
+        top = self._data_top
+        n0 = max(0, top + 1 - self.DATA_ROWS)
+        n1 = top + 1
+        cols = self._data_buf.shape[1]
+        self._img.setImage(self._data_buf[n0:n1], autoLevels=False)
+        self._img.setRect(QRectF(0, n0, cols, n1 - n0))
+        vb = self.plot.getPlotItem().getViewBox()
+        vb.setRange(xRange=(0, cols), yRange=(n0, n1), padding=0)
+        self._carrier_update(n0, n1)
+
+    def show_freq(self, freq_mhz: float | None) -> None:
+        """Прокрутка водопада к частоте; в live — только запоминание.
+
+        В live: частота запоминается (_pending_freq_mhz) — при
+        переключении кнопкой в data окно сразу откроется на ней.
+        В data: строка с частотой freq_mhz. Повторы частоты в истории
+        (перезапись таблицы) разрешаются в пользу самой свежей; если
+        подходящая строка уже видна в окне — окно стоит на месте,
+        иначе окно центрируется на строке (свежая строка — верх окна,
+        поэтому top = row + DATA_ROWS // 2). None — спрятать линию.
+        """
+        if freq_mhz is None:
+            self._carrier_hide()
+            return
+        if self._mode != self.MODE_DATA:
+            self._pending_freq_mhz = freq_mhz
+            return
+        cands = [i for i, f in enumerate(self._data_freqs)
+                 if f is not None and abs(f - freq_mhz) < 1e-6]
+        if not cands:
+            self._carrier_hide()
+            return
+        n1 = self._data_top + 1
+        n0 = max(0, n1 - self.DATA_ROWS)
+        in_win = [i for i in cands if n0 <= i < n1]
+        if in_win:
+            row = max(in_win)   # уже на экране — окно не трогаем
+        else:
+            row = max(cands)    # самая свежая вне окна — центрируем
+            top = row + self.DATA_ROWS // 2
+            hi_max = max(self._data_n - 1, self.DATA_ROWS - 1)
+            self._data_top = min(max(top, self.DATA_ROWS - 1), hi_max)
+            self._data_follow = (self._data_top == hi_max)
+            self._data_limits()
+        self._carrier_row = row
+        self._pending_freq_mhz = None
+        self._data_show()   # линия обновится и без сдвига окна
+
+    def trim_data_from(self, freq_mhz: float) -> None:
+        """Вырезать из data-истории строки с частотой >= freq_mhz.
+
+        Перезапись таблицы сканом («Перезаписать» в _m3_results_trim):
+        таблица теряет строки от f_start и выше — история водопада
+        теряет те же частоты. Строки live-переноса (частоты None)
+        сохраняются: к таблице они не привязаны и кликабельности
+        не дают. Строки после вырезания сдвигаются вверх — окно
+        сбрасывается на свежий край, линия несущей прячется.
+        """
+        keep = [i for i, f in enumerate(self._data_freqs)
+                if f is None or f < freq_mhz]
+        if len(keep) == self._data_n:
+            return
+        if not keep:
+            self.clear_data()
+            return
+        self._data_buf[:len(keep)] = self._data_buf[keep]
+        self._data_buf[len(keep):self._data_n] = np.nan
+        self._data_freqs = [self._data_freqs[i] for i in keep]
+        self._data_n = len(keep)
+        self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
+        self._data_follow = True
+        self._carrier_hide()
+        if self._mode == self.MODE_DATA:
+            self._data_limits()
+            self._data_show()
+
+    def _carrier_update(self, n0: int, n1: int) -> None:
+        """Линия несущей: видима, пока её строка в видимом окне.
+
+        Y линии — центр строки (row + 0.5) в координатах буфера:
+        срез _data_show ставит строку row на свои индексы оси Y, поэтому
+        линия едет вместе с историей при прокрутке и не отваливается.
+        Ушла за окно — линия и подпись прячутся (колесо прокрутило мимо).
+        """
+        row = self._carrier_row
+        vis = (row is not None and n0 <= row < n1
+               and row < self._data_n)
+        self._carrier_line.setVisible(vis)
+        if not vis:
+            self._carrier_lbl.setVisible(False)
+            return
+        self._carrier_line.setPos(row + 0.5)
+        f = self._data_freqs[row]
+        if f is not None:
+            self._carrier_lbl.setText(f'{f:.0f} МГц')
+            self._carrier_lbl.setVisible(True)
+            self._place_carrier_lbl()
+        else:
+            self._carrier_lbl.setVisible(False)
+
+    def _place_carrier_lbl(self) -> None:
+        """Подпись несущей: верхняя кромка водопада, по центру.
+
+        Сценическая позиция в пикселях: при прокрутке истории остаётся
+        на кромке, пересчитывается на sigResized ViewBox и после
+        каждого показа.
+        """
+        lbl = getattr(self, '_carrier_lbl', None)
+        if lbl is None or not lbl.isVisible():
+            return
+        rect = self.plot.getPlotItem().getViewBox().sceneBoundingRect()
+        lbl.setPos(rect.center().x(), rect.top() + 2)
+
+    def _carrier_hide(self) -> None:
+        """Спрятать линию и подпись несущей (в live или без данных)."""
+        self._carrier_row = None
+        if getattr(self, '_carrier_line', None) is not None:
+            self._carrier_line.setVisible(False)
+        if getattr(self, '_carrier_lbl', None) is not None:
+            self._carrier_lbl.setVisible(False)
+
+    def add_data_frame(self, levels, freq_mhz: float | None = None) -> None:
+        """Добавить строку в data-историю (например, скан метода 3).
+
+        История копится при любом режиме: режим решает, ЧТО показывать,
+        а не ЧТО копить. Фильтр «адекватности» live НЕ применяется.
+        Служебные значения прибора бракуются в NaN.
+
+        freq_mhz — частота точки, МГц (номинал скана): связывает строку
+        истории с таблицей результатов. None — строка без частоты
+        (live-перенос). Инвариант: len(_data_freqs) == _data_n.
+        """
+        if levels is None or len(levels) == 0:
+            return
+        arr = np.asarray(levels, dtype=float)
+        arr = np.where(np.isfinite(arr)
+                       & (np.abs(arr) < self.DATA_LEVEL_LIMIT),
+                       arr, np.nan)
+        n = arr.size
+        if n == 0:
+            return
+        cols = self._buf.shape[1] if self._buf is not None else self.COLS
+        if cols is None:
+            return
+        self._data_ensure(cols)
+        if n != cols:
+            idx = np.linspace(0, n - 1, cols)
+            good = np.isfinite(arr)
+            if good.all():
+                arr = np.interp(idx, np.arange(n), arr)
+            elif good.any():
+                arr = np.interp(idx, np.arange(n)[good], arr[good])
+            else:
+                arr = np.full(cols, np.nan)
+        arr = arr.astype(np.float32)
+
+        if self._data_n >= self.DATA_MAX_ROWS:
+            # Предел истории: старейшая строка выбрасывается —
+            # вместе с её частотой
+            self._data_buf[:-1] = self._data_buf[1:]
+            self._data_buf[-1] = arr
+            if self._data_freqs:
+                self._data_freqs.pop(0)
+        else:
+            self._data_buf[self._data_n] = arr
+            self._data_n += 1
+        self._data_freqs.append(freq_mhz)
+        if self._mode == self.MODE_DATA:
+            if self._data_follow:
+                self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
+            self._data_limits()
+            self._data_show()
+
+    def clear_data(self) -> None:
+        """Очистить data-историю (live-буфер не затрагивается)."""
+        self._data_n = 0
+        self._data_top = self.DATA_ROWS - 1
+        self._data_follow = True
+        self._data_freqs = []          # инвариант — при любом режиме
+        if self._data_buf is not None:
+            self._data_buf[:] = np.nan
+        if self._mode == self.MODE_DATA:
+            self._data_limits()
+            self._data_show()
+            self._carrier_hide()
+
+    def _on_data_wheel(self, ev) -> bool:
+        """Колесо в data: сдвиг окна истории. Вверх — к свежим строкам,
+        вниз — в прошлое. Дойдя до верха, окно снова следует за новыми
+        строками (follow). Событие съедается — зум ViewBox в data не нужен.
+        """
+        delta = ev.angleDelta().y()
+        n = self._data_n
+        hi_max = max(n - 1, self.DATA_ROWS - 1)
+        step = self.DATA_SCROLL_ROWS if delta > 0 else -self.DATA_SCROLL_ROWS
+        new_top = min(max(self._data_top + step, self.DATA_ROWS - 1), hi_max)
+        self._data_follow = (new_top == hi_max)
+        if new_top != self._data_top:
+            self._data_top = new_top
+            self._data_show()
+        return True

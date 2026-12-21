@@ -242,6 +242,34 @@ class Method3ResultsMixin:
         if best is not None:
             t.selectRow(best)
 
+    def on_waterfall_row_clicked(self, freq_mhz: float) -> None:
+        """Клик по водопаду в data: выделить ближайшую видимую строку.
+
+        Строки ищутся только среди видимых (фильтр и «Объединять
+        широкие» прячут строки setRowHidden). Выделение триггерит
+        itemSelectionChanged — линия и надпись на графике результатов
+        и прокрутка водопада обновятся штатным каскадом. Обратного
+        захлопывания нет: прокрутка водопада сигналов таблицы не
+        порождает.
+        """
+        if getattr(self, '_active_method_num', None) != 3:
+            return
+        if getattr(self, '_m3_seq', None) is not None:
+            return   # идёт сканирование — мышь не меняет выделение
+        t = self._m3_results
+        best, best_d = None, None
+        for r in range(t.rowCount()):
+            if t.isRowHidden(r):
+                continue
+            f = self._m3_parse_cell(t.item(r, 0))
+            if f is None:
+                continue
+            d = abs(f - freq_mhz)
+            if best_d is None or d < best_d:
+                best, best_d = r, d
+        if best is not None:
+            t.selectRow(best)   # таблица сама подскроллит к строке
+
     def _m3_res_sel_row(self) -> int | None:
         """Индекс выделенной строки результатов (первая из выделенных)."""
         rows = sorted({i.row()
@@ -270,6 +298,7 @@ class Method3ResultsMixin:
             sel_line.setVisible(False)
             if lbl is not None:
                 lbl.setVisible(False)
+            self.waterfall_show_freq(None)   # линию несущей тоже спрятать
             return
 
         # Линия — в координатах данных: x строки = её частота, МГц
@@ -302,6 +331,13 @@ class Method3ResultsMixin:
             lbl.setAnchor((0.5, 1))
             lbl.setText(text)
             lbl.setPos(rect.center().x(), rect.top() - 2)
+        # Водопад: скан идёт — линию несущей не трогаем (окно следует
+        # за свежими строками скана, выделение неактуально); вне скана —
+        # прокрутка к частоте строки (в live — запоминание)
+        if self._m3_seq is None:
+            self.waterfall_show_freq(freq)
+        else:
+            self.waterfall_show_freq(None)
         lbl.setVisible(True)
 
     @staticmethod

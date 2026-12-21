@@ -269,8 +269,6 @@ class TraceWorker(QObject):
                 'set_cf:abc').
             Любое исключение VISA/SCPI от драйвера анализатора.
         """
-        if cmd.startswith(('set_span', 'set_cf', 'sweep_batch')):
-            print(f'[M3SND] воркер исполняет: {cmd}')
         if cmd.startswith('rbw_type_set:'):
             val = cmd.split('rbw_type_set:', 1)[1]
             self._analyzer.set_type_filter_rbw(val)
@@ -374,7 +372,6 @@ class TraceWorker(QObject):
                 print('[WORKER] INIT не подтверждён (*OPC?)')
         elif cmd.startswith('sweep_batch:'):
             n = int(cmd.split('sweep_batch:', 1)[1])
-            t0 = time.time()
             for _ in range(n):
                 if not self._running:
                     break
@@ -392,8 +389,6 @@ class TraceWorker(QObject):
                 if st.levels:
                     st.marker_level = float(max(st.levels))
                 self.state_ready.emit(st)
-            print(f'[WORKER] sweep_batch:{n} исполнен за '
-                  f'{time.time() - t0:.2f} с')
             self.sweeps_done.emit()
         elif cmd == 'auto_max_on':
             self._analyzer.active_mrk().peak_track(2)
@@ -416,8 +411,6 @@ class TraceWorker(QObject):
         Args:
             command: строка команды в формате _execute_command.
         """
-        if command.startswith(('set_span', 'set_cf', 'sweep_batch')):
-            print(f'[M3SND] -> в очередь: {command}')
         self._commands.append(command)
 
     def stop(self):

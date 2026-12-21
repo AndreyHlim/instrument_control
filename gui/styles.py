@@ -41,6 +41,7 @@ _COLORS_LIGHT = {
     'marker_1': '#b83dc4',          # маркер М1
     'marker_2': '#00a0a0',          # маркер М2
     'marker_label_text': '#ffffff',  # текст ярлычка маркера
+    'wf_marker': "#ff5100",    # линия на водопаде
     # --- таблица результатов ---
     'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
     'gridline': '#ebebeb',   # сетка таблиц: светлее рамок контролов
@@ -75,6 +76,7 @@ _COLORS_DARK = {
     'marker_1': '#d95fd9',          # фиолетовый чуть светлее
     'marker_2': '#2fc4c4',          # бирюзовый чуть светлее
     'marker_label_text': '#ffffff',  # ярлык с цветной заливкой — белый ок
+    'wf_marker': _COLORS_LIGHT['wf_marker'],
     # --- таблица результатов ---
     'm1_row_highlight': '#4a4426',  # тёмная горчица вместо светлой #fff9c4
     'gridline': '#3a3a3a',   # сетка таблиц: светлее рамок контролов
@@ -106,7 +108,7 @@ SOUND_ON_BG = C['sound_on_bg']              # кнопка Вкл генерат
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 
 PLOT_BTN_SIZE = 28            # квадрат кнопки панели действий, px
-PLOT_BTN_ICON_SIZE = 20       # размер иконки внутри кнопки
+PLOT_BTN_ICON_SIZE = 24       # размер иконки внутри кнопки
 PLOT_BTN_GAP = 4              # зазор кнопка↔рамка графика, px
 PLOT_ACTIONS_STRIP_W = PLOT_BTN_SIZE + 2 * PLOT_BTN_GAP   # полоса справа
 COL_TOP = 36                  # отступ верхней панели действий графика
@@ -586,6 +588,7 @@ class Style(StrEnum):
     ACC_TRACE_COLOR_2 = C['acc_trace_2']
     MARKER_COLOR_1 = C['marker_1']
     MARKER_COLOR_2 = C['marker_2']
+    WATERFALL_MARKER_COLOR = C['wf_marker']   # линия на водопаде
     MARKER_LABEL_TEXT_COLOR = C['marker_label_text']
     M1_ROW_HIGHLIGHT = C['m1_row_highlight']
 

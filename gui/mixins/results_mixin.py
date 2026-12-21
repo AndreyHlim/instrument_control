@@ -163,6 +163,7 @@ class ResultsMixin:
         lbl = getattr(self, '_m3_res_label', None)
         if lbl is not None:
             lbl.setVisible(False)
+        self.waterfall_show_freq(None)   # линия несущей водопада — тоже
 
     # --- Хуки для методов измерений ---------------------------------------
 

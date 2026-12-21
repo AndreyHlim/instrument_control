@@ -960,4 +960,5 @@ class Method3GuiMixin:
                 is not QMessageBox.StandardButton.Yes:
             return
         t.setRowCount(0)
+        self.waterfall_clear_data()
         self._results_refresh()

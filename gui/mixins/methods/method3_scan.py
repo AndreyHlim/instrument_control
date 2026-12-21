@@ -613,6 +613,11 @@ class Method3ScanMixin:
             delta = 0.0
         self._m3_append_result_row(seq['f_nom_mhz'], carr,
                                    f_peak_hz / 1e6, delta)
+        # Водопад data: накопленная трасса точки — та самая, по которой
+        # считалась ∆ — уходит в историю водопада. Копится при любом
+        # режиме; в data видна сразу, в live — после переключения кнопкой
+        self.add_waterfall_data_frame(self._m3_clean_levels(tr),
+                                      freq_mhz=seq['f_nom_mhz'])
 
         # Пакет отработал — заморозить накопление: кадры между точками
         # и на перестройках в трассу не попадают (кривая остаётся
@@ -1043,12 +1048,14 @@ class Method3ScanMixin:
         box.exec()
         if box.clickedButton() is b_clear:
             t.setRowCount(0)
+            self.waterfall_clear_data()      # водопад — тоже
             self._results_refresh()
             return True
         if box.clickedButton() is not None:   # «Перезаписать»
             for r in reversed(overlap):
                 t.removeRow(r)
             self._m3_apply_filter()
+            self.waterfall_trim_data(f_start_mhz)   # и здесь
             self._results_refresh()
             return True
         return False   # «Отмена»
