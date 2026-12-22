@@ -5,7 +5,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
                           QTimer, pyqtSignal)
-from PyQt6.QtGui import QColor, QIcon
+from PyQt6.QtGui import QColor, QFont, QIcon
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QDoubleSpinBox,
                              QFileDialog, QGridLayout, QMessageBox,
                              QSizePolicy, QToolButton, QVBoxLayout, QWidget)
@@ -163,6 +163,17 @@ class Waterfall(QWidget):
         self._marker.setVisible(False)
         self.plot.addItem(self._marker)
         self._marker_col: float | None = None   # X маркера в колонках истории
+
+        # Подпись диапазона видимой области (data): белая при обеих темах
+        # — фон водопада всегда тёмный, тема на него не влияет
+        self._range_text = pg.TextItem(
+            '', color=(255, 255, 255, 220), anchor=(1, 1))
+        self._range_text.setZValue(12)   # поверх несущей и маркера
+        f = QFont()
+        f.setPointSize(9)
+        self._range_text.setFont(f)
+        self._range_text.setVisible(False)
+        self.plot.addItem(self._range_text)
 
         self._data_franges: list[tuple[float, float] | None] = []
         # края частотной сетки строки, Гц: (f0, f1) | None
@@ -1146,6 +1157,7 @@ class Waterfall(QWidget):
                             padding=0)
                 self._img.setImage(self._buf, autoLevels=False)
                 self._img.setRect(QRectF(0, 0, cols, self.ROWS))
+                self._range_text.setVisible(False)
         if self._mode_btn is not None:
             self._mode_btn.blockSignals(True)
             self._mode_btn.setChecked(mode == self.MODE_DATA)
@@ -1206,6 +1218,31 @@ class Waterfall(QWidget):
         vb = self.plot.getPlotItem().getViewBox()
         vb.setRange(xRange=(0, cols), yRange=(n0, n1), padding=0)
         self._carrier_update(n0, n1)
+        self._carrier_update(n0, n1)
+        self._update_range_label()
+
+    def _update_range_label(self) -> None:
+        """Подпись частотного диапазона видимого окна (только data).
+
+        Частоты — у видимых сейчас строк (n0…n1); строки live-переноса
+        без частоты пропускаются, диапазон считается по оставшимся.
+        Ни одной частоты — подпись скрыта. Позиция — правый нижний
+        угол области данных; обновляется при каждой перерисовке окна
+        (_data_show), поэтому прокрутка и новые строки ведут её сами.
+        """
+        if self._mode != self.MODE_DATA:
+            self._range_text.setVisible(False)
+            return
+        n1 = self._data_top + 1
+        n0 = max(0, n1 - self.DATA_ROWS)
+        fs = [f for f in self._data_freqs[n0:min(n1, self._data_n)]
+              if f is not None]
+        if not fs or self._data_buf is None:
+            self._range_text.setVisible(False)
+            return
+        self._range_text.setText(f'{min(fs):.0f} - {max(fs):.0f} МГц')
+        self._range_text.setPos(self._data_buf.shape[1], n0)
+        self._range_text.setVisible(True)
 
     def show_freq(self, freq_mhz: float | None) -> None:
         """Прокрутка водопада к частоте; в live — только запоминание.
