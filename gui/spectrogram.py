@@ -1,11 +1,14 @@
+import json
+import os
+
 import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
                           QTimer, pyqtSignal)
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QDoubleSpinBox,
-                             QGridLayout, QSizePolicy, QToolButton,
-                             QVBoxLayout, QWidget)
+                             QFileDialog, QGridLayout, QMessageBox,
+                             QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from function import resource_path
 from gui.styles import (PLOT_ACTIONS_STRIP_W, PLOT_BTN_GAP, PLOT_BTN_ICON_SIZE,
@@ -84,6 +87,7 @@ class Waterfall(QWidget):
         self._data_top = self.DATA_ROWS - 1   # индекс верхней строки окна
         self._data_follow = True        # окно следует за свежими строками
         self._mode_btn = None
+        self._data_loaded = False   # история загружена из файла
 
         self._data_freqs: list[float | None] = []   # частота строки, МГц
         self._pending_freq_mhz: float | None = None  # запомнено в live
@@ -129,6 +133,7 @@ class Waterfall(QWidget):
             self._make_level_btn()
             self._make_mode_btn()
             self._make_scroll_btns()
+            self._make_io_btns()
 
         # Держать поля синхронными при любом изменении размеров
         if self._main_plot is not None:
@@ -374,6 +379,180 @@ class Waterfall(QWidget):
             QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
         self._wf_btn_bot.clicked.connect(self._scroll_to_oldest)
 
+    def _make_io_btns(self) -> None:
+        """Кнопки «открыть/сохранить» истории водопада.
+
+        Приём кнопок прокрутки: настоящий родитель — секция водопада
+        (set_level_btn_host), позиция — дорожка колонки кнопок
+        основного графика между кнопкой режима и прокруткой.
+        История data живёт независимо от режима — кнопки видны
+        всегда (в live загрузка наполнит историю, показ — при
+        переключении в data).
+        """
+        self._wf_btn_open = QToolButton(self)
+        self._wf_btn_open.setObjectName('but_wf_open')
+        self._wf_btn_open.setToolTip('Открыть историю водопада из файла')
+        self._wf_btn_open.setStyleSheet(Style.BUT_ICON)
+        self._wf_btn_open.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        self._wf_btn_open.setIcon(
+            QIcon(resource_path('gui/icons/open_file.png')))
+        self._wf_btn_open.setIconSize(
+            QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        self._wf_btn_open.clicked.connect(self._wf_open_clicked)
+        self._wf_btn_save = QToolButton(self)
+        self._wf_btn_save.setObjectName('but_wf_save')
+        self._wf_btn_save.setToolTip('Сохранить историю водопада в файл')
+        self._wf_btn_save.setStyleSheet(Style.BUT_ICON)
+        self._wf_btn_save.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        self._wf_btn_save.setIcon(
+            QIcon(resource_path('gui/icons/save_file.png')))
+        self._wf_btn_save.setIconSize(
+            QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        self._wf_btn_save.clicked.connect(self._wf_save_clicked)
+
+    def _wf_save_clicked(self) -> None:
+        """Кнопка «save»: data-история — в JSON.
+
+        На строку: номинал частоты (МГц), края сетки (Гц), фактическая
+        несущая (Гц), уровни (NaN → None, 4 знака — файл длинной
+        истории заметно легче, точность выше нужной). Пустая история —
+        сообщение, файла нет.
+        """
+        if self._data_n == 0 or self._data_buf is None:
+            QMessageBox.information(
+                self, 'Сохранение водопада',
+                'История водопада пуста — сохранять нечего.')
+            return
+        win = self.window()
+        base = win.work_dir() if callable(
+            getattr(win, 'work_dir', None)) else ''
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Сохранение истории водопада',
+            os.path.join(base, 'Водопад'), 'JSON (*.json)')
+        if not path:
+            return
+        if not path.lower().endswith('.json'):
+            path += '.json'
+        rows = []
+        for i in range(self._data_n):
+            fr = self._data_franges[i] if i < len(self._data_franges) else None
+            rows.append({
+                'freq_mhz': self._data_freqs[i],
+                'f0_hz': fr[0] if fr is not None else None,
+                'f1_hz': fr[1] if fr is not None else None,
+                'carr_hz': (self._data_carr_hz[i]
+                            if i < len(self._data_carr_hz) else None),
+                'levels': [None if not np.isfinite(v) else round(float(v), 2)
+                           for v in self._data_buf[i]],
+            })
+        payload = {'cols': int(self._data_buf.shape[1]), 'rows': rows}
+        try:
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(payload, fh, ensure_ascii=False,
+                          separators=(',', ':'))
+        except OSError as exc:
+            QMessageBox.warning(self, 'Сохранение водопада',
+                                f'Файл не записан:\n{exc}')
+            return
+        if callable(getattr(win, '_adopt_dialog_dir', None)):
+            win._adopt_dialog_dir(path)
+
+    def _wf_open_clicked(self) -> None:
+        """Кнопка «open»: JSON — в data-историю, с заменой текущей.
+
+        Файл разбирается целиком во временные списки: невалидная строка
+        посреди файла — отказ без частичной загрузки. При непустой
+        истории — подтверждение замены. Число строк сверх DATA_MAX_ROWS
+        — берутся самые свежие (как при переполнении истории скана).
+        Сетка строки, если её длина не совпадает с cols файла,
+        ресемплируется штатным путём; при следующем add_data_frame
+        история пересемплируется под текущую ширину прибора сама.
+        """
+        win = self.window()
+        base = win.work_dir() if callable(
+            getattr(win, 'work_dir', None)) else ''
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Загрузка истории водопада', base, 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            with open(path, encoding='utf-8') as fh:
+                payload = json.load(fh)
+            if not isinstance(payload, dict):
+                raise ValueError('файл не содержит словаря')
+            cols = payload.get('cols')
+            rows = payload.get('rows')
+            if not isinstance(cols, int) or cols <= 0 \
+                    or not isinstance(rows, list):
+                raise ValueError('нет ключей cols/rows или они не того типа')
+            freqs: list = []
+            franges: list = []
+            carrs: list = []
+            buf_rows: list[np.ndarray] = []
+            for i, r in enumerate(rows):
+                if not isinstance(r, dict):
+                    raise ValueError(f'строка {i + 1} — не словарь')
+                lv = r.get('levels')
+                if not isinstance(lv, list):
+                    raise ValueError(f'строка {i + 1}: нет levels')
+                arr = np.asarray(
+                    [np.nan if v is None else float(v) for v in lv],
+                    dtype=float)
+                if arr.size != cols:
+                    idx = np.linspace(0, arr.size - 1, cols)
+                    good = np.isfinite(arr)
+                    if good.all():
+                        arr = np.interp(idx, np.arange(arr.size), arr)
+                    elif good.any():
+                        arr = np.interp(idx, np.arange(arr.size)[good],
+                                        arr[good])
+                    else:
+                        arr = np.full(cols, np.nan)
+                buf_rows.append(arr.astype(np.float32))
+                f0, f1 = r.get('f0_hz'), r.get('f1_hz')
+                franges.append((float(f0), float(f1))
+                               if f0 is not None and f1 is not None else None)
+                freqs.append(r.get('freq_mhz'))
+                carrs.append(r.get('carr_hz'))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            QMessageBox.warning(
+                self, 'Открытие водопада',
+                f'Файл не читается как история водопада:\n{exc}')
+            return
+        if self._data_n and QMessageBox.question(
+                self, 'Открытие водопада',
+                'Заменить текущую историю водопада содержимым файла?') \
+                is not QMessageBox.StandardButton.Yes:
+            return
+        n = len(buf_rows)
+        if n > self.DATA_MAX_ROWS:
+            cut = n - self.DATA_MAX_ROWS
+            buf_rows = buf_rows[cut:]
+            freqs, franges, carrs = freqs[cut:], franges[cut:], carrs[cut:]
+            n = self.DATA_MAX_ROWS
+        self._data_buf = np.full((self.DATA_MAX_ROWS, cols), np.nan,
+                                 dtype=np.float32)
+        if n:
+            self._data_buf[:n] = buf_rows
+        self._data_n = n
+        self._data_freqs = freqs
+        self._data_franges = franges
+        self._data_carr_hz = carrs
+        self._data_loaded = True
+        self._carrier_hide()
+        self._data_top = max(n - 1, self.DATA_ROWS - 1)
+        self._data_follow = True
+        self._data_limits()
+        # Загрузка из live — сразу в data: история только что
+        # наполнена, показывать её логичнее там, а не хранить до
+        # ручного переключения
+        if self._mode != self.MODE_DATA:
+            self.set_mode(self.MODE_DATA)
+        else:
+            self._data_show()
+        if callable(getattr(win, '_adopt_dialog_dir', None)):
+            win._adopt_dialog_dir(path)
+
     def _update_mode_icon(self) -> None:
         """Иконка кнопки режима = текущий режим."""
         name = ('waterfall_data.png' if self._mode == self.MODE_DATA
@@ -425,12 +604,15 @@ class Waterfall(QWidget):
             m.setVisible(self.isVisible())
             m.raise_()
 
-        vis = self._mode == self.MODE_DATA
-        y2 = y + 2 * (PLOT_BTN_SIZE + PLOT_BTN_GAP)
-        for attr, b_y in (('_wf_btn_top', y2),
-                          ('_wf_btn_bot', y2 + PLOT_BTN_SIZE + PLOT_BTN_GAP)):
+        vis_data = self._mode == self.MODE_DATA
+        for i, (attr, vis) in enumerate((
+                ('_wf_btn_open', True),
+                ('_wf_btn_save', vis_data),
+                ('_wf_btn_top', vis_data),
+                ('_wf_btn_bot', vis_data))):
             btn = getattr(self, attr, None)
             if btn is not None:
+                b_y = y + (i + 2) * (PLOT_BTN_SIZE + PLOT_BTN_GAP)
                 btn.setGeometry(x, b_y, PLOT_BTN_SIZE, PLOT_BTN_SIZE)
                 btn.setVisible(vis and self.isVisible())
                 btn.raise_()
@@ -444,7 +626,8 @@ class Waterfall(QWidget):
         if getattr(self, '_mode_btn', None) is not None:
             self._mode_btn.setParent(host)
             self._mode_btn.show()
-        for attr in ('_wf_btn_top', '_wf_btn_bot'):
+        for attr in ('_wf_btn_top', '_wf_btn_bot',
+                     '_wf_btn_open', '_wf_btn_save'):
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.setParent(host)
@@ -459,7 +642,8 @@ class Waterfall(QWidget):
     def hideEvent(self, ev) -> None:
         super().hideEvent(ev)
         for attr in ('_lvl_btn', '_mode_btn',
-                     '_wf_btn_top', '_wf_btn_bot'):
+                     '_wf_btn_top', '_wf_btn_bot',
+                     '_wf_btn_open', '_wf_btn_save'):
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.hide()   # секция спрятала водопад — кнопки-сиблинги тоже
@@ -812,7 +996,7 @@ class Waterfall(QWidget):
             return True
         self._set_carrier(row, pt.x())
         f = self._data_freqs[row]
-        if f is not None:
+        if f is not None and not self._data_loaded:
             self.rowClicked.emit(f)   # таблица и график — штатный каскад
         return True
 
@@ -967,6 +1151,7 @@ class Waterfall(QWidget):
             self._mode_btn.setChecked(mode == self.MODE_DATA)
             self._mode_btn.blockSignals(False)
             self._update_mode_icon()
+            self._place_level_btn()
             vis = self._mode == self.MODE_DATA
             for attr in ('_wf_btn_top', '_wf_btn_bot'):
                 btn = getattr(self, attr, None)
@@ -1036,6 +1221,8 @@ class Waterfall(QWidget):
         if freq_mhz is None:
             self._carrier_hide()
             return
+        if self._data_loaded:
+            return
         if self._mode != self.MODE_DATA:
             self._pending_freq_mhz = freq_mhz
             return
@@ -1080,6 +1267,8 @@ class Waterfall(QWidget):
         не дают. Строки после вырезания сдвигаются вверх — окно
         сбрасывается на свежий край, линия несущей прячется.
         """
+        if self._data_loaded:
+            return   # загруженная из файла история сканом не режется
         keep = [i for i, f in enumerate(self._data_freqs)
                 if f is None or f < freq_mhz]
         if len(keep) == self._data_n:
@@ -1192,6 +1381,7 @@ class Waterfall(QWidget):
         self._data_n = 0
         self._data_top = self.DATA_ROWS - 1
         self._data_follow = True
+        self._data_loaded = False
         self._data_freqs = []          # инвариант — при любом режиме
         self._data_franges = []
         self._data_carr_hz = []
@@ -1263,7 +1453,8 @@ class Waterfall(QWidget):
         if row < n0 or row >= min(n1, self._data_n):
             return True
         self._set_carrier(row, pt.x())
-        self.rowDoubleClicked.emit(row)
+        if not self._data_loaded:
+            self.rowDoubleClicked.emit(row)
         return True
 
     def data_row_curve(self, row: int):

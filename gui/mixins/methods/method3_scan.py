@@ -138,6 +138,14 @@ class Method3ScanMixin:
         if not self._m3_results_trim(ranges[0][0]):
             return
 
+        # Загруженная из файла история не доживает до скана: новое
+        # измерение пишет свою, свежую — старая файловая только путала бы
+        # клики (флаг _data_loaded). Очищаем здесь — выше точки отказа
+        # (trim, подтверждение) водопад ещё цел
+        if getattr(self, '_waterfall', None) is not None \
+                and self._waterfall._data_loaded:
+            self.waterfall_clear_data()
+
         # Открываем секцию с графиком-водопадом
         self.sec_waterfall._toggle(True)
 
@@ -958,6 +966,15 @@ class Method3ScanMixin:
                     getattr(self, 'but_singen_conn', None)):
             if btn is not None:
                 btn.setEnabled(not locked)
+        # Кнопки открытия/сохранения истории водопада — под общий замок:
+        # во время скана история data пополняется автоматом, диалоги
+        # файлов поверх него неуместны. После финиша разблокируются
+        wf = getattr(self, '_waterfall', None)
+        if wf is not None:
+            for attr in ('_wf_btn_open', '_wf_btn_save'):
+                btn = getattr(wf, attr, None)
+                if btn is not None:
+                    btn.setEnabled(not locked)
         self._set_markers_locked(locked)
 
     def _m3_clean_levels(self, levels) -> np.ndarray:
