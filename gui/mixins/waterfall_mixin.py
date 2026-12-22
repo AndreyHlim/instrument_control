@@ -1,7 +1,10 @@
-from PyQt6.QtWidgets import QSizePolicy, QVBoxLayout
+from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtGui import QFontMetrics
+from PyQt6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout
 
 from gui.controls.controls import CollapsibleSection
 from gui.spectrogram import Waterfall
+from gui.styles import FONT_SIZE_CTRL, PLOT_LABEL_FONT_FAMILY, Style
 
 
 class WaterfallMixin:
@@ -15,7 +18,6 @@ class WaterfallMixin:
     WATERFALL_COLLAPSED = True   # True — стартовать свёрнутым
 
     def settings_waterfall(self) -> None:
-        """Поместить водопад в сворачивающуюся секцию под графиком."""
         layout = self.widget_6.layout()
         if layout is None:
             layout = QVBoxLayout(self.widget_6)
@@ -29,10 +31,29 @@ class WaterfallMixin:
         self.sec_waterfall = CollapsibleSection("Водопад")
         self.sec_waterfall.add_row_layout('', self._waterfall)
         self._waterfall.set_level_btn_host(self.sec_waterfall)
-        # Клик по водопаду (data) окно обрабатывает, если умеет
+        # Надпись несущей — в заголовок секции, по центру: прозрачная
+        # для мыши, цветом линии несущей, шрифт как у контролов
+        self._wf_freq_text = ''
+        self._wf_freq_lbl = QLabel('', self.sec_waterfall)
+        self._wf_freq_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._wf_freq_lbl.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._wf_freq_lbl.setStyleSheet(
+            f"color: {Style.WATERFALL_MARKER_COLOR};"
+            f"font-family: '{PLOT_LABEL_FONT_FAMILY}';"
+            f"font-size: {FONT_SIZE_CTRL}pt;"
+            "background: transparent;")
+        self._waterfall.carrierTextChanged.connect(self._wf_freq_changed)
+        self.sec_waterfall.header_button.toggled.connect(
+            lambda _c: self._wf_freq_changed(self._wf_freq_text))
+        # Пересчёт позиции надписи при изменении размеров секции
+        self.sec_waterfall.installEventFilter(self)
         if hasattr(self, 'on_waterfall_row_clicked'):
             self._waterfall.rowClicked.connect(
                 self.on_waterfall_row_clicked)
+        if hasattr(self, 'on_waterfall_row_dbl_clicked'):
+            self._waterfall.rowDoubleClicked.connect(
+                self.on_waterfall_row_dbl_clicked)
         self.sec_waterfall._toggle(not self.WATERFALL_COLLAPSED)
         layout.addWidget(self.sec_waterfall)
 
@@ -46,13 +67,15 @@ class WaterfallMixin:
         """
         self._waterfall.add_frame(levels, vmin=vmin, vmax=vmax)
 
-    def add_waterfall_data_frame(self, levels, freq_mhz=None) -> None:
+    def add_waterfall_data_frame(self, levels, freq_mhz=None,
+                                 freqs=None, carr_hz=None) -> None:
         """Добавить строку в data-историю водопада (скан метода 3).
 
-        freq_mhz — частота точки, МГц: связывает строку истории
-        с таблицей результатов (прокрутка и линия несущей).
+        freq_mhz — номинал точки, МГц; freqs — сетка, Гц; carr_hz —
+        фактическая частота несущей, Гц (опора отклонения маркера).
         """
-        self._waterfall.add_data_frame(levels, freq_mhz=freq_mhz)
+        self._waterfall.add_data_frame(levels, freq_mhz=freq_mhz,
+                                       freqs=freqs, carr_hz=carr_hz)
 
     def waterfall_show_freq(self, freq_mhz: float | None) -> None:
         """Прокрутить водопад к частоте строки результатов (data).
@@ -81,3 +104,42 @@ class WaterfallMixin:
         wf = getattr(self, '_waterfall', None)
         if wf is not None:
             wf.clear_data()
+
+    def _wf_freq_changed(self, text: str) -> None:
+        """Текст несущей в заголовке: только при раскрытой секции."""
+        self._wf_freq_text = text
+        lbl = getattr(self, '_wf_freq_lbl', None)
+        if lbl is None:
+            return
+        expanded = self.sec_waterfall.header_button.isChecked()
+        lbl.setText(text if expanded else '')
+        self._place_wf_freq_lbl()
+
+    def _place_wf_freq_lbl(self) -> None:
+        """Надпись по центру полосы заголовка секции."""
+        lbl = getattr(self, '_wf_freq_lbl', None)
+        if lbl is None:
+            return
+        hdr = self.sec_waterfall.header_button.height()
+        if hdr <= 0:
+            return   # геометрии ещё нет — пересчитает eventFilter
+        fm = QFontMetrics(lbl.font())
+        w = fm.horizontalAdvance(lbl.text()) + 4
+        h = 16
+        lbl.setGeometry(
+            (self.sec_waterfall.width() - w) // 2,
+            max(0, (hdr - h) // 2), max(w, 20), h)
+        lbl.raise_()
+
+    def eventFilter(self, obj, ev) -> bool:
+        if obj is getattr(self, 'sec_waterfall', None) \
+                and ev.type() == QEvent.Type.Resize:
+            self._place_wf_freq_lbl()
+        return super().eventFilter(obj, ev)
+
+    def waterfall_row_curve(self, row: int):
+        """Кривая строки истории водопада: (x, y) или None."""
+        wf = getattr(self, '_waterfall', None)
+        if wf is not None:
+            return wf.data_row_curve(row)
+        return None

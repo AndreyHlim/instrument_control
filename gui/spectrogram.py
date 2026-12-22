@@ -62,6 +62,8 @@ class Waterfall(QWidget):
 
     scaleChanged = pyqtSignal(float, float, bool)  # vmin, vmax, ручная?
     rowClicked = pyqtSignal(float)   # частота строки, МГц (клик в data)
+    carrierTextChanged = pyqtSignal(str)    # в заголовок секции
+    rowDoubleClicked = pyqtSignal(int)      # строка истории (двойной клик)
 
     def __init__(self, main_plot=None, parent=None):
         super().__init__(parent)
@@ -86,6 +88,8 @@ class Waterfall(QWidget):
         self._data_freqs: list[float | None] = []   # частота строки, МГц
         self._pending_freq_mhz: float | None = None  # запомнено в live
         self._carrier_row: int | None = None   # строка несущей в data
+        self._data_carr_hz: list[float | None] = []
+        # фактическая частота несущей строки, Гц
 
         self._lay = QGridLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -137,17 +141,25 @@ class Waterfall(QWidget):
         # Линия несущей (data): горизонтальная пунктирная поверх полотна
         self._carrier_line = pg.InfiniteLine(
             angle=0, movable=False,
-            pen=pg.mkPen(Style.WATERFALL_MARKER_COLOR, width=1,
+            pen=pg.mkPen(Style.WATERFALL_MARKER_COLOR, width=1.5,
                          style=Qt.PenStyle.DashLine))
         self._carrier_line.setZValue(10)
         self._carrier_line.setVisible(False)
         self.plot.addItem(self._carrier_line)
-        # Подпись несущей — поверх верхней кромки водопада
-        self._carrier_lbl = pg.TextItem(
-            text='', color=Style.WATERFALL_MARKER_COLOR, anchor=(1, 0))
-        self.plot.scene().addItem(self._carrier_lbl)
-        self._carrier_lbl.setVisible(False)
-        vb.sigResized.connect(self._place_carrier_lbl)
+
+        # Маркер-кружочек на линии несущей: ставится кликом по линии,
+        # цвет — как у линии
+        self._marker = pg.ScatterPlotItem(
+            size=7, symbol='o', pxMode=True,
+            pen=pg.mkPen(Style.WATERFALL_MARKER_COLOR, width=1),
+            brush=pg.mkBrush(Style.WATERFALL_MARKER_COLOR))
+        self._marker.setZValue(11)
+        self._marker.setVisible(False)
+        self.plot.addItem(self._marker)
+        self._marker_col: float | None = None   # X маркера в колонках истории
+
+        self._data_franges: list[tuple[float, float] | None] = []
+        # края частотной сетки строки, Гц: (f0, f1) | None
 
     # ------------------------------------------------------------------
     # Панель Min/Max шкалы цветов (слева от водопада)
@@ -700,6 +712,9 @@ class Waterfall(QWidget):
             if (ev.type() == QEvent.Type.MouseButtonPress
                     and ev.button() == Qt.MouseButton.LeftButton):
                 return self._on_data_click(ev)
+            if (ev.type() == QEvent.Type.MouseButtonDblClick
+                    and ev.button() == Qt.MouseButton.LeftButton):
+                return self._on_data_dblclick(ev)
         if self._region is None:
             return super().eventFilter(obj, ev)
         try:
@@ -731,24 +746,85 @@ class Waterfall(QWidget):
             return False
 
     def _on_data_click(self, ev) -> bool:
-        """Клик по водопаду в data: строка под курсором → сигнал окну.
+        """Клик по водопаду в data: линия несущей с маркером сразу.
 
-        Y клика маппится в координаты оси Y — это индексы буфера истории
-        (срез окна лежит на своих индексах). Строка без частоты
-        (live-перенос, пустая зона внизу) — клик молча съедается.
-        Событие съедается всегда: пан/зум в data не нужны.
+        Любая строка истории под курсором: горизонтальная линия
+        появляется на ней, кружочек — в точке клика. Строка с частотой
+        дополнительно уходит сигналом в таблицу (выделение строки и
+        вертикаль на графике результатов — прежнее поведение). Строка
+        live-переноса (без частоты) тоже получает линию и маркер,
+        только без выделения таблицы. Клик мимо истории — молча съеден.
         """
         vb = self.plot.getPlotItem().getViewBox()
         scene = self.plot.mapToScene(ev.position().toPoint())
-        row = int(vb.mapSceneToView(scene).y())
+        pt = vb.mapSceneToView(scene)
+        row = int(pt.y())
         n1 = self._data_top + 1
         n0 = max(0, n1 - self.DATA_ROWS)
         if row < n0 or row >= min(n1, self._data_n):
             return True
+        self._set_carrier(row, pt.x())
         f = self._data_freqs[row]
         if f is not None:
-            self.rowClicked.emit(f)
+            self.rowClicked.emit(f)   # таблица и график — штатный каскад
         return True
+
+    def _set_carrier(self, row: int, x: float | None) -> None:
+        """Линия несущей на строке row, маркер — в колонке x.
+
+        Один вход для клика по водопаду; show_freq делает то же через
+        _data_show. Маркер без x не ставится (клик из таблицы).
+        """
+        self._carrier_row = row
+        self._pending_freq_mhz = None
+        self._carrier_line.setPos(row + 0.5)
+        self._carrier_line.setVisible(True)
+        if x is not None:
+            cols = self._data_buf.shape[1]
+            self._marker_col = min(max(x, 0.0), float(cols))
+            self._marker.setData(
+                [{'pos': (self._marker_col, row + 0.5)}])
+            self._marker.setVisible(True)
+        self._marker_refresh_text()
+
+    def _marker_refresh_text(self) -> None:
+        """Надпись заголовка: несущая + данные маркера.
+
+        Отклонение — от ФАКТИЧЕСКОЙ частоты несущей строки (carr_hz,
+        пик точки скана): маркер у видимого пика даёт около нуля,
+        дрейф генератора в число не попадает. Нет carr_hz — опора
+        номинал. Частота маркера: колонка X — центр пикселя col−0.5,
+        сетка линейна между краями (f0, f1) строки.
+        """
+        row = self._carrier_row
+        if row is None or row >= self._data_n:
+            self.carrierTextChanged.emit('')
+            return
+        f = self._data_freqs[row]
+        if f is None:
+            self.carrierTextChanged.emit('')
+            return
+        col = self._marker_col
+        if col is None:
+            self.carrierTextChanged.emit(f'{f:.0f} МГц')
+            return
+        cols = self._data_buf.shape[1]
+        idx = min(max(int(round(col - 0.5)), 0), cols - 1)
+        val = float(self._data_buf[row, idx])
+        lvl = f'{val:.2f}' if np.isfinite(val) else '—'
+        fr = self._data_franges[row] if row < len(self._data_franges) else None
+        if fr is not None and cols > 1:
+            f0, f1 = fr
+            t = (col - 0.5) / (cols - 1)
+            fmark = f0 + (f1 - f0) * t
+            carr = self._data_carr_hz[row] \
+                if row < len(self._data_carr_hz) else None
+            ref = carr if carr is not None else f * 1e6
+            dev = int(round(fmark - ref))
+            self.carrierTextChanged.emit(
+                f'{f:.0f} МГц, {lvl} dBm ({dev:+.0f} Гц)')
+        else:
+            self.carrierTextChanged.emit(f'{f:.0f} МГц, {lvl} dBm')
 
     def _on_global_press(self, obj, ev) -> bool:
         """Нажатие ЛКМ где угодно: гасить редактор вне его полосы.
@@ -830,6 +906,8 @@ class Waterfall(QWidget):
                         self._data_buf[:n] = self._buf[filled]
                         self._data_n = n
                         self._data_freqs = [None] * n   # live без частоты
+                        self._data_franges = [None] * n
+                        self._data_carr_hz = [None] * n
             self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
             self._data_follow = True
             self._data_limits()
@@ -873,6 +951,9 @@ class Waterfall(QWidget):
             frac = (idx - lo).astype(np.float32)
             self._data_buf[:old_n] = (filled[:, lo] * (1.0 - frac)
                                       + filled[:, hi] * frac)
+        if self._marker_col is not None:
+            self._marker_col = None
+            self._marker.setVisible(False)
 
     def _data_limits(self) -> None:
         """Пределы прокрутки data: окно не выходит за историю."""
@@ -926,7 +1007,14 @@ class Waterfall(QWidget):
         n0 = max(0, n1 - self.DATA_ROWS)
         in_win = [i for i in cands if n0 <= i < n1]
         if in_win:
-            row = max(in_win)   # уже на экране — окно не трогаем
+            # Каскад от таблицы не должен стирать маркер, поставленный
+            # кликом по водопаду: если строка несущей уже видна и её
+            # частота совпадает — оставляем её
+            if (self._carrier_row is not None
+                    and self._carrier_row in in_win):
+                row = self._carrier_row
+            else:
+                row = max(in_win)
         else:
             row = max(cands)    # самая свежая вне окна — центрируем
             top = row + self.DATA_ROWS // 2
@@ -934,6 +1022,9 @@ class Waterfall(QWidget):
             self._data_top = min(max(top, self.DATA_ROWS - 1), hi_max)
             self._data_follow = (self._data_top == hi_max)
             self._data_limits()
+        if row != self._carrier_row:
+            self._marker_col = None
+            self._marker.setVisible(False)
         self._carrier_row = row
         self._pending_freq_mhz = None
         self._data_show()   # линия обновится и без сдвига окна
@@ -958,6 +1049,8 @@ class Waterfall(QWidget):
         self._data_buf[:len(keep)] = self._data_buf[keep]
         self._data_buf[len(keep):self._data_n] = np.nan
         self._data_freqs = [self._data_freqs[i] for i in keep]
+        self._data_franges = [self._data_franges[i] for i in keep]
+        self._data_carr_hz = [self._data_carr_hz[i] for i in keep]
         self._data_n = len(keep)
         self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
         self._data_follow = True
@@ -967,60 +1060,45 @@ class Waterfall(QWidget):
             self._data_show()
 
     def _carrier_update(self, n0: int, n1: int) -> None:
-        """Линия несущей: видима, пока её строка в видимом окне.
+        """Линия и маркер несущей: видимы, пока строка в видимом окне.
 
         Y линии — центр строки (row + 0.5) в координатах буфера:
         срез _data_show ставит строку row на свои индексы оси Y, поэтому
-        линия едет вместе с историей при прокрутке и не отваливается.
-        Ушла за окно — линия и подпись прячутся (колесо прокрутило мимо).
+        линия и маркер едут вместе с историей при прокрутке. Ушла за
+        окно — прячутся вместе с надписью заголовка.
         """
         row = self._carrier_row
         vis = (row is not None and n0 <= row < n1
                and row < self._data_n)
         self._carrier_line.setVisible(vis)
-        if not vis:
-            self._carrier_lbl.setVisible(False)
+        self._marker.setVisible(vis and self._marker_col is not None)
+        if not vis or row is None:
+            self.carrierTextChanged.emit('')
             return
         self._carrier_line.setPos(row + 0.5)
-        f = self._data_freqs[row]
-        if f is not None:
-            self._carrier_lbl.setText(f'{f:.0f} МГц')
-            self._carrier_lbl.setVisible(True)
-            self._place_carrier_lbl()
-        else:
-            self._carrier_lbl.setVisible(False)
-
-    def _place_carrier_lbl(self) -> None:
-        """Подпись несущей: верхняя кромка водопада, по центру.
-
-        Сценическая позиция в пикселях: при прокрутке истории остаётся
-        на кромке, пересчитывается на sigResized ViewBox и после
-        каждого показа.
-        """
-        lbl = getattr(self, '_carrier_lbl', None)
-        if lbl is None or not lbl.isVisible():
-            return
-        rect = self.plot.getPlotItem().getViewBox().sceneBoundingRect()
-        lbl.setPos(rect.center().x(), rect.top() + 2)
+        self._marker_refresh_text()
 
     def _carrier_hide(self) -> None:
-        """Спрятать линию и подпись несущей (в live или без данных)."""
+        """Спрятать линию, маркер и надпись (в live или без данных)."""
         self._carrier_row = None
+        self._marker_col = None
         if getattr(self, '_carrier_line', None) is not None:
             self._carrier_line.setVisible(False)
-        if getattr(self, '_carrier_lbl', None) is not None:
-            self._carrier_lbl.setVisible(False)
+        if getattr(self, '_marker', None) is not None:
+            self._marker.setVisible(False)
+        self.carrierTextChanged.emit('')
 
-    def add_data_frame(self, levels, freq_mhz: float | None = None) -> None:
+    def add_data_frame(self, levels, freq_mhz: float | None = None,
+                       freqs=None, carr_hz: float | None = None) -> None:
         """Добавить строку в data-историю (например, скан метода 3).
 
-        История копится при любом режиме: режим решает, ЧТО показывать,
-        а не ЧТО копить. Фильтр «адекватности» live НЕ применяется.
-        Служебные значения прибора бракуются в NaN.
-
-        freq_mhz — частота точки, МГц (номинал скана): связывает строку
-        истории с таблицей результатов. None — строка без частоты
-        (live-перенос). Инвариант: len(_data_freqs) == _data_n.
+        freq_mhz — частота точки, МГц (номинал скана). freqs — сетка
+        частот строки, Гц (state.freqs точки скана): по краям сетки
+        считается частота маркера-кружочка. None — строка без
+        привязки (live-перенос).
+        carr_hz — фактическая частота несущей строки, Гц (пик точки
+        скана): опора отклонения маркера. Инвариант: len(_data_freqs)
+        == len(_data_franges) == len(_data_carr_hz) == _data_n.
         """
         if levels is None or len(levels) == 0:
             return
@@ -1045,18 +1123,23 @@ class Waterfall(QWidget):
             else:
                 arr = np.full(cols, np.nan)
         arr = arr.astype(np.float32)
+        fr = (float(freqs[0]), float(freqs[-1])) \
+            if freqs is not None and len(freqs) >= 2 else None
 
         if self._data_n >= self.DATA_MAX_ROWS:
             # Предел истории: старейшая строка выбрасывается —
-            # вместе с её частотой
+            # вместе с её частотой и сеткой
             self._data_buf[:-1] = self._data_buf[1:]
             self._data_buf[-1] = arr
-            if self._data_freqs:
-                self._data_freqs.pop(0)
+            self._data_freqs.pop(0)
+            self._data_franges.pop(0)
+            self._data_carr_hz.pop(0)
         else:
             self._data_buf[self._data_n] = arr
             self._data_n += 1
         self._data_freqs.append(freq_mhz)
+        self._data_carr_hz.append(carr_hz)
+        self._data_franges.append(fr)
         if self._mode == self.MODE_DATA:
             if self._data_follow:
                 self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
@@ -1069,6 +1152,8 @@ class Waterfall(QWidget):
         self._data_top = self.DATA_ROWS - 1
         self._data_follow = True
         self._data_freqs = []          # инвариант — при любом режиме
+        self._data_franges = []
+        self._data_carr_hz = []
         if self._data_buf is not None:
             self._data_buf[:] = np.nan
         if self._mode == self.MODE_DATA:
@@ -1091,3 +1176,44 @@ class Waterfall(QWidget):
             self._data_top = new_top
             self._data_show()
         return True
+
+    def _on_data_dblclick(self, ev) -> bool:
+        """Двойной клик по водопаду в data: строка под курсором — окну.
+
+        Строка целиком (уровни, сетка) уходит сигналом rowDoubleClicked —
+        окно грузит её в трассу. Линия несущей и маркер ставятся
+        как при одиночном клике: первое нажатие пары их уже поставило,
+        _set_carrier идемпотентен. Клик мимо истории — молча съеден.
+        """
+        vb = self.plot.getPlotItem().getViewBox()
+        scene = self.plot.mapToScene(ev.position().toPoint())
+        pt = vb.mapSceneToView(scene)
+        row = int(pt.y())
+        n1 = self._data_top + 1
+        n0 = max(0, n1 - self.DATA_ROWS)
+        if row < n0 or row >= min(n1, self._data_n):
+            return True
+        self._set_carrier(row, pt.x())
+        self.rowDoubleClicked.emit(row)
+        return True
+
+    def data_row_curve(self, row: int):
+        """Кривая строки истории: (x, y) для основного графика или None.
+
+        x — частоты, МГц: сетка строки в истории не хранится целиком
+        (только края f0/f1) — восстанавливается линейной сеткой между
+        краями, той же, по которой уровни распределялись по колонкам
+        при ресемплинге строки. y — уровни с NaN (мусор прибора):
+        pyqtgraph рвёт кривую на разрывах. None — строка вне истории
+        или без частотной сетки (live-перенос).
+        """
+        if self._data_buf is None or not (0 <= row < self._data_n):
+            return None
+        fr = self._data_franges[row] if row < len(self._data_franges) else None
+        if fr is None:
+            return None
+        f0, f1 = fr
+        cols = self._data_buf.shape[1]
+        x = np.linspace(f0, f1, cols)
+        y = self._data_buf[row].astype(float)
+        return x, y

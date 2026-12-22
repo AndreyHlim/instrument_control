@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QSizePolicy, QStyledItemDelegate, QTableWidget,
                              QTableWidgetItem, QVBoxLayout, QWidget)
 
+from constants import TRACE_HOLD, TRACE_ON
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
 from gui.controls.controls import FreqLineEdit
@@ -894,6 +895,7 @@ class Method3GuiMixin:
         if rows is None:
             return
         self._m3_fill_results(rows)
+        self.waterfall_clear_data()
         self._results_refresh()
         self._results_expand()
 
@@ -962,3 +964,55 @@ class Method3GuiMixin:
         t.setRowCount(0)
         self.waterfall_clear_data()
         self._results_refresh()
+
+    # --- Взаимодействие с водопадом ----------------------------------------
+
+    def on_waterfall_row_dbl_clicked(self, row: int) -> None:
+        """Двойной клик по водопаду: уровни строки — в Трассу 1 (Hold).
+
+        По образцу загрузки снимка (_load_acc_traces): комбобоксы трассы
+        1 под глушитель, _acc_clear, TRACE_ON, Hold, штатный
+        _load_hold_trace — он создаёт кривую, если трасса ещё не
+        включалась. Затем окно X графика — на диапазон строки и пауза
+        основной трассы последним шагом (как в _load_screen_state).
+        Во время скана и прогона Трасса 1 — рабочая, не трогаем.
+        """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return
+        curve = self.waterfall_row_curve(row)
+        if curve is None:
+            return   # live-перенос без сетки — показывать нечего
+        x_hz, y = curve
+
+        blocked = [w for w in (getattr(self, 'trc_1_on', None),
+                               getattr(self, 'trc_1_acc', None)) if w]
+        for w in blocked:
+            w.blockSignals(True)
+        try:
+            self._acc_clear(1)
+            if getattr(self, 'trc_1_on', None) is not None:
+                self.trc_1_on.setCurrentText(TRACE_ON)
+            combo = getattr(self, 'trc_1_acc', None)
+            if combo is not None:
+                combo.setCurrentText(TRACE_HOLD)
+            self._load_hold_trace(1, x_hz, y)
+        finally:
+            for w in blocked:
+                w.blockSignals(False)
+        self._update_acc_legend()
+
+        # Окно X — на диапазон строки: иначе кривая вне видимой области
+        self._updating_from_state = True
+        try:
+            vb = self.plotWidget.getPlotItem().getViewBox()
+            vb.setRange(xRange=(float(x_hz[0]), float(x_hz[-1])),
+                        padding=0)
+            self._current_x_min = float(x_hz[0])
+            self._current_x_max = float(x_hz[-1])
+            self._update_x_grid(self._current_x_min, self._current_x_max)
+            self._update_info_labels(self._current_x_min,
+                                     self._current_x_max)
+        finally:
+            self._updating_from_state = False
+        # Пауза — в самом конце: перекрывает всё, что могло её снять
+        self._set_paused(True)

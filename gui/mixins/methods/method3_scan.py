@@ -155,6 +155,7 @@ class Method3ScanMixin:
                 return   # сообщение о сбое уже показано обработчиком
 
         self._m3_markers_off()
+        self.set_waterfall_mode(True)   # водопад — в режим данных
         self._results_expand()
 
         self._acc_entries()[1]['kind'] = None
@@ -617,7 +618,9 @@ class Method3ScanMixin:
         # считалась ∆ — уходит в историю водопада. Копится при любом
         # режиме; в data видна сразу, в live — после переключения кнопкой
         self.add_waterfall_data_frame(self._m3_clean_levels(tr),
-                                      freq_mhz=seq['f_nom_mhz'])
+                                      freq_mhz=seq['f_nom_mhz'],
+                                      freqs=seq['freqs'],
+                                      carr_hz=f_peak_hz)
 
         # Пакет отработал — заморозить накопление: кадры между точками
         # и на перестройках в трассу не попадают (кривая остаётся
