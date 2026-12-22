@@ -944,17 +944,6 @@ class Waterfall(QWidget):
             self.plot.viewport().installEventFilter(self)
             if cols is not None:
                 self._data_ensure(cols)
-                if self._data_n == 0:
-                    # Хронология сохранена: buf[0] — старейшая строка,
-                    # buf[ROWS-1] — свежая, тот же порядок, что в live
-                    filled = ~np.isnan(self._buf).all(axis=1)
-                    n = int(filled.sum())
-                    if n:
-                        self._data_buf[:n] = self._buf[filled]
-                        self._data_n = n
-                        self._data_freqs = [None] * n   # live без частоты
-                        self._data_franges = [None] * n
-                        self._data_carr_hz = [None] * n
             self._data_top = max(self._data_n - 1, self.DATA_ROWS - 1)
             self._data_follow = True
             self._data_limits()

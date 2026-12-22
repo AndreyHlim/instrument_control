@@ -31,7 +31,7 @@ gui.mixins.results.method3 — графики (полосы «Линии», кр
 import math
 import os
 
-from PyQt6.QtCore import QEvent, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
                              QHBoxLayout, QHeaderView, QListWidget,
@@ -1014,5 +1014,15 @@ class Method3GuiMixin:
                                      self._current_x_max)
         finally:
             self._updating_from_state = False
+
+        # Полосы «Линии»: _acc_clear их спрятал (потеряли опору) —
+        # перерисовать ПОСЛЕ обновления окна X и кэша _current_x_min/
+        # _current_x_max: видимость полос может проверяться по границам
+        # экрана, а до этого кэш ещё со старого окна прибора.
+        # Отложенно: _load_hold_trace может наполнять буфер асинхронно —
+        # singleShot(0), запланированный позже, отработает после всех
+        # ранее запланированных отложенных действий загрузки.
+        QTimer.singleShot(0, self._m3_update_sin_regions)
+
         # Пауза — в самом конце: перекрывает всё, что могло её снять
         self._set_paused(True)

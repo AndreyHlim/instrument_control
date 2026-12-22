@@ -138,6 +138,9 @@ class Method3ScanMixin:
         if not self._m3_results_trim(ranges[0][0]):
             return
 
+        # Открываем секцию с графиком-водопадом
+        self.sec_waterfall._toggle(True)
+
         # Полосы «Линии» включаются на время скана: setChecked(True)
         # триггерит _m3_update_sin_regions — во время скана полосы
         # сразу начнут следовать за пиком накопленной трассы
