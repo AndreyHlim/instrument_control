@@ -128,6 +128,7 @@ class Waterfall(QWidget):
             self._make_controls()
             self._make_level_btn()
             self._make_mode_btn()
+            self._make_scroll_btns()
 
         # Держать поля синхронными при любом изменении размеров
         if self._main_plot is not None:
@@ -343,6 +344,36 @@ class Waterfall(QWidget):
         btn.hide()   # покажет _place_level_btn
         QTimer.singleShot(0, self._place_level_btn)
 
+    def _make_scroll_btns(self) -> None:
+        """Кнопки прокрутки истории data: «вверх» и «вниз».
+
+        Приём кнопки режима: настоящий родитель — секция водопада
+        (set_level_btn_host), позиция — дорожка колонки кнопок
+        основного графика, ниже кнопки режима. Видимы только в data —
+        видимость правит _place_level_btn и set_mode.
+        """
+        self._wf_btn_top = QToolButton(self)
+        self._wf_btn_top.setObjectName('but_wf_scroll_up')
+        self._wf_btn_top.setToolTip(
+            'Водопад (data): к свежим строкам — в конец истории;\n'
+            'достигнув конца, окно снова следует за новыми строками')
+        self._wf_btn_top.setStyleSheet(Style.BUT_ICON)
+        self._wf_btn_top.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        self._wf_btn_top.setIcon(QIcon(resource_path('gui/icons/up.png')))
+        self._wf_btn_top.setIconSize(
+            QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        self._wf_btn_top.clicked.connect(self._scroll_to_newest)
+        self._wf_btn_bot = QToolButton(self)
+        self._wf_btn_bot.setObjectName('but_wf_scroll_down')
+        self._wf_btn_bot.setToolTip(
+            'Водопад (data): к старейшим строкам — в начало истории')
+        self._wf_btn_bot.setStyleSheet(Style.BUT_ICON)
+        self._wf_btn_bot.setFixedSize(PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+        self._wf_btn_bot.setIcon(QIcon(resource_path('gui/icons/down.png')))
+        self._wf_btn_bot.setIconSize(
+            QSize(PLOT_BTN_ICON_SIZE, PLOT_BTN_ICON_SIZE))
+        self._wf_btn_bot.clicked.connect(self._scroll_to_oldest)
+
     def _update_mode_icon(self) -> None:
         """Иконка кнопки режима = текущий режим."""
         name = ('waterfall_data.png' if self._mode == self.MODE_DATA
@@ -394,6 +425,16 @@ class Waterfall(QWidget):
             m.setVisible(self.isVisible())
             m.raise_()
 
+        vis = self._mode == self.MODE_DATA
+        y2 = y + 2 * (PLOT_BTN_SIZE + PLOT_BTN_GAP)
+        for attr, b_y in (('_wf_btn_top', y2),
+                          ('_wf_btn_bot', y2 + PLOT_BTN_SIZE + PLOT_BTN_GAP)):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setGeometry(x, b_y, PLOT_BTN_SIZE, PLOT_BTN_SIZE)
+                btn.setVisible(vis and self.isVisible())
+                btn.raise_()
+
     def set_level_btn_host(self, host) -> None:
         """Переподчинить кнопки секции водопада (уровни + режим)."""
         if getattr(self, '_lvl_btn', None) is None:
@@ -403,6 +444,11 @@ class Waterfall(QWidget):
         if getattr(self, '_mode_btn', None) is not None:
             self._mode_btn.setParent(host)
             self._mode_btn.show()
+        for attr in ('_wf_btn_top', '_wf_btn_bot'):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setParent(host)
+                btn.show()   # setParent прячет виджет — вернём
         QTimer.singleShot(0, self._place_level_btn)
 
     def showEvent(self, ev) -> None:
@@ -412,7 +458,8 @@ class Waterfall(QWidget):
 
     def hideEvent(self, ev) -> None:
         super().hideEvent(ev)
-        for attr in ('_lvl_btn', '_mode_btn'):
+        for attr in ('_lvl_btn', '_mode_btn',
+                     '_wf_btn_top', '_wf_btn_bot'):
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.hide()   # секция спрятала водопад — кнопки-сиблинги тоже
@@ -931,6 +978,11 @@ class Waterfall(QWidget):
             self._mode_btn.setChecked(mode == self.MODE_DATA)
             self._mode_btn.blockSignals(False)
             self._update_mode_icon()
+            vis = self._mode == self.MODE_DATA
+            for attr in ('_wf_btn_top', '_wf_btn_bot'):
+                btn = getattr(self, attr, None)
+                if btn is not None:
+                    btn.setVisible(vis and self.isVisible())
 
     def _data_ensure(self, cols: int) -> None:
         """История data: создать или пересоздать под текущую ширину.
@@ -1176,6 +1228,34 @@ class Waterfall(QWidget):
             self._data_top = new_top
             self._data_show()
         return True
+
+    def _scroll_to_newest(self) -> None:
+        """Кнопка «up»: окно в конец истории, follow включён.
+
+        То же, что дойти колесом до верха: свежие строки сверху,
+        окно снова следует за новыми строками.
+        """
+        if self._mode != self.MODE_DATA:
+            return
+        hi_max = max(self._data_n - 1, self.DATA_ROWS - 1)
+        self._data_top = hi_max
+        self._data_follow = True
+        self._data_limits()
+        self._data_show()
+
+    def _scroll_to_oldest(self) -> None:
+        """Кнопка «down»: окно в начало истории, follow выключен.
+
+        Строки с индексами 0…DATA_ROWS−1 — старейшая строка снизу.
+        Пока окно не сдвинуто колесом или «up», за новыми строками
+        не следует — просмотр истории не сбрасывается.
+        """
+        if self._mode != self.MODE_DATA:
+            return
+        self._data_top = self.DATA_ROWS - 1
+        self._data_follow = False
+        self._data_limits()
+        self._data_show()
 
     def _on_data_dblclick(self, ev) -> bool:
         """Двойной клик по водопаду в data: строка под курсором — окну.
