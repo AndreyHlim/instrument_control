@@ -1,9 +1,10 @@
 import sys
 import traceback
 
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPixmap, QIcon
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
-                             QPushButton, QVBoxLayout)
+                             QPushButton, QSplashScreen, QVBoxLayout)
 
 from function import resource_path
 
@@ -47,19 +48,43 @@ class _ThemeDialog(QDialog):
 
 def main():
     app = QApplication(sys.argv)
+
     dlg = _ThemeDialog()
+    # Сплеш загрузчика — topmost-окно и остаётся на экране до конца
+    # распаковки и запуска нашего кода. Поднимем диалог над ним,
+    # чтобы вопрос о теме был виден поверх картинки
+    dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
     if dlg.exec() != QDialog.DialogCode.Accepted or dlg._light is None:
         return   # закрыли крестом — программы нет
+
     from gui import theme
     theme.LIGHT = dlg._light
 
+    # Сначала подкладываем замену — Qt-сплеш с той же картинкой и
+    # тем же размером, — и только потом гасим сплеш загрузчика:
+    # без пустого кадра, подмена визуально незаметна. Без
+    # processEvents Qt-сплеш не успел бы отрисоваться до close()
+    splash = QSplashScreen(QPixmap(resource_path('gui/splash.png')))
+    splash.show()
+    app.processEvents()
+
+    try:
+        import pyi_splash
+        pyi_splash.close()   # теперь можно: замена уже на экране
+    except Exception:
+        pass
+
     # Первый импорт gui.styles случится где-то в этих строках —
-    # уже с выбранным LIGHT: палитра, QSS и шевроны соберутся верно
+    # уже с выбранным LIGHT: палитра, QSS и шевроны соберутся верно.
+    # Всё время тяжёлых импортов (numpy, pyqtgraph, ~20 миксинов)
+    # на экране сплеш — пустых секунд нет
     from gui.main_window import MainWindow, apply_window_bg
     apply_window_bg(app)
     win = MainWindow()
     win.setWindowTitle('Палитра СИ')
     win.show()
+    splash.finish(win)   # сплеш живёт, пока главное окно не отрисуется
+
     sys.exit(app.exec())
 
 
