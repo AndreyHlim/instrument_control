@@ -274,7 +274,7 @@ class Method3GuiMixin:
             if not missing:
                 continue
             self._m3_check_busy = True
-            box = QMessageBox(self)
+            box = QMessageBox(self.win)
             box.setWindowTitle(_M3_TITLE)
             box.setText(f'Строка {r + 1} диапазонов заполнена не полностью.')
             box.addButton(
@@ -565,7 +565,8 @@ class Method3GuiMixin:
         if tb is not None:
             tb.valueChanged.connect(self._m3_update_sin_regions)
         else:
-            self._m3_sin_wire_pending = True
+            # Флаг читает initialization_form_elements_singen на окне
+            self.win._m3_sin_wire_pending = True
 
     def _m3_section_toggled(self, checked: bool) -> None:
         if checked:
@@ -702,7 +703,7 @@ class Method3GuiMixin:
             item.setText('')
         self._m3_suppress = False
         QMessageBox.warning(
-            self, _M3_TITLE,
+            self.win, _M3_TITLE,
             'Значение должно быть положительным числом.\n'
             '«Конец» — строго больше «Начала» своей строки\n'
             'и не больше «Начала» следующей строки.')
@@ -744,7 +745,7 @@ class Method3GuiMixin:
         if not rows:
             return
         if QMessageBox.question(
-                self, 'Удаление строк',
+                self.win, 'Удаление строк',
                 f'Удалить выделенные строки ({len(rows)})?') \
                 is not QMessageBox.StandardButton.Yes:
             return
@@ -887,7 +888,7 @@ class Method3GuiMixin:
         if self._m3_seq is not None:
             return   # во время сканирования таблицу не трогаем
         path, _ = QFileDialog.getOpenFileName(
-            self, 'Загрузка результатов', self.work_dir(),
+            self.win, 'Загрузка результатов', self.work_dir(),
             'Текст с разделителями (*.txt)')
         if not path:
             return
@@ -911,11 +912,11 @@ class Method3GuiMixin:
         if self._m3_seq is not None:
             return   # во время сканирования таблицу не трогаем
         if t.rowCount() == 0:
-            QMessageBox.information(self, 'Сохранение результатов',
+            QMessageBox.information(self.win, 'Сохранение результатов',
                                     'Таблица пуста — сохранять нечего.')
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, 'Сохранение результатов',
+            self.win, 'Сохранение результатов',
             os.path.join(self.work_dir(), 'Результаты поиска'),
             'Текст с разделителями (*.txt)')
         if not path:
@@ -946,7 +947,7 @@ class Method3GuiMixin:
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines) + '\n')
         except OSError as exc:
-            QMessageBox.warning(self, 'Сохранение результатов',
+            QMessageBox.warning(self.win, 'Сохранение результатов',
                                 f'Файл не записан:\n{exc}')
 
     def _m3_res_clear_clicked(self) -> None:
@@ -957,7 +958,7 @@ class Method3GuiMixin:
         if t.rowCount() == 0:
             return
         if QMessageBox.question(
-                self, 'Очистка таблицы',
+                self.win, 'Очистка таблицы',
                 'Очистить таблицу с результатами сканирования?') \
                 is not QMessageBox.StandardButton.Yes:
             return

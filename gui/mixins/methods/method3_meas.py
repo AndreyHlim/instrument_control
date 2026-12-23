@@ -73,7 +73,7 @@ class Method3MeasMixin:
             text = (f'Удалить выбранные частоты ({len(freqs)} шт.)\n'
                     'и результаты их измерений?')
         if QMessageBox.question(
-                self, 'Удаление частоты', text) \
+                self.win, 'Удаление частоты', text) \
                 is not QMessageBox.StandardButton.Yes:
             return
         first_row = rows[0]
@@ -137,7 +137,7 @@ class Method3MeasMixin:
         rows = sorted({i.row() for i in self._m3_results.selectedIndexes()})
         if len(rows) != 1:
             QMessageBox.information(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 'Выделите одну строку в результатах сканирования.')
             return
         it = self._m3_results.item(rows[0], 0)
@@ -146,7 +146,7 @@ class Method3MeasMixin:
             return
         if freq in self._m3_carriers:
             QMessageBox.warning(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 f'Частота {self._m1_fmt_mhz(freq)} МГц '
                 'уже есть в списке.')
             return
@@ -247,7 +247,7 @@ class Method3MeasMixin:
             if row >= 0:
                 self._m3_sounds_list.takeItem(row)
             QMessageBox.warning(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 f'Частота {self._m1_fmt_mhz(f)} МГц уже есть в списке.')
             return
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -375,7 +375,7 @@ class Method3MeasMixin:
         после добавления — первый из добавленных.
         """
         path, _ = QFileDialog.getOpenFileName(
-            self, 'Загрузка списка', self.work_dir(),
+            self.win, 'Загрузка списка', self.work_dir(),
             'Текст с разделителями (*.txt)')
         if not path:
             return
@@ -384,13 +384,13 @@ class Method3MeasMixin:
             return
         if not freqs:
             QMessageBox.information(
-                self, 'Загрузка списка',
+                self.win, 'Загрузка списка',
                 'В файле нет частот — список не изменён.')
             return
 
         replace = True
         if self._m3_carriers:
-            box = QMessageBox(self)
+            box = QMessageBox(self.win)
             box.setWindowTitle('Загрузка списка')
             box.setText('В списке уже есть частоты. Заменить их '
                         'частотами из файла или добавить к имеющимся?')
@@ -446,15 +446,15 @@ class Method3MeasMixin:
                     if self._m3_carriers else
                     'В файле нет частот:\n')
             QMessageBox.information(
-                self, 'Загрузка списка',
+                self.win, 'Загрузка списка',
                 f'Новых частот добавлено: {len(added)}\n\n' + head + lines)
         elif not added:
             QMessageBox.information(
-                self, 'Загрузка списка',
+                self.win, 'Загрузка списка',
                 'В файле нет новых частот — все уже есть в списке.')
         else:
             QMessageBox.information(
-                self, 'Загрузка списка',
+                self.win, 'Загрузка списка',
                 f'Новых частот добавлено: {len(added)}')
 
     def _m3_snd_save_clicked(self) -> None:
@@ -467,11 +467,11 @@ class Method3MeasMixin:
         загружается без потерь.
         """
         if self._m3_sounds_list.count() == 0:
-            QMessageBox.information(self, 'Сохранение списка',
+            QMessageBox.information(self.win, 'Сохранение списка',
                                     'Список пуст — сохранять нечего.')
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, 'Сохранение списка',
+            self.win, 'Сохранение списка',
             os.path.join(self.work_dir(), 'Список частот'),
             'Текст с разделителями (*.txt)')
         if not path:
@@ -487,7 +487,7 @@ class Method3MeasMixin:
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(lines) + '\n')
         except OSError as exc:
-            QMessageBox.warning(self, 'Сохранение списка',
+            QMessageBox.warning(self.win, 'Сохранение списка',
                                 f'Файл не записан:\n{exc}')
 
     def _m3_snd_clear_clicked(self) -> None:
@@ -495,7 +495,7 @@ class Method3MeasMixin:
         if not self._m3_carriers:
             return
         if QMessageBox.question(
-                self, 'Очистка списка',
+                self.win, 'Очистка списка',
                 'Очистить список частот и удалить все результаты '
                 'измерений?') is not QMessageBox.StandardButton.Yes:
             return
@@ -520,7 +520,7 @@ class Method3MeasMixin:
         rows = [r for r in rows if 0 <= r < len(self._m3_carriers)]
         if not rows:
             QMessageBox.information(
-                self, 'Сохранение результатов',
+                self.win, 'Сохранение результатов',
                 'Выделите частоты в списке сигналов.')
             return
         self._m3_snd_save_results([self._m3_carriers[r] for r in rows])
@@ -531,7 +531,7 @@ class Method3MeasMixin:
             return
         if not self._m3_carriers:
             QMessageBox.information(
-                self, 'Сохранение результатов',
+                self.win, 'Сохранение результатов',
                 'Список частот пуст — сохранять нечего.')
             return
         self._m3_snd_save_results(list(self._m3_carriers))
@@ -553,7 +553,7 @@ class Method3MeasMixin:
                 skipped.append(f)
         if not skipped:
             QMessageBox.information(
-                self, 'Сохранение результатов',
+                self.win, 'Сохранение результатов',
                 f'Сохранено файлов: {saved}.')
             return
         freqs_txt = '\n'.join(
@@ -562,7 +562,7 @@ class Method3MeasMixin:
                f'{len(freqs)}.\nЧастоты без сохранения:\n{freqs_txt}\n\n'
                'Причина: не по всем звукам есть измерения, '
                'либо файл не записан.')
-        QMessageBox.information(self, 'Сохранение результатов', msg)
+        QMessageBox.information(self.win, 'Сохранение результатов', msg)
 
     @staticmethod
     def _m3_snd_result_ext() -> str:
@@ -628,7 +628,7 @@ class Method3MeasMixin:
                 for res in lines:
                     file.write(res.replace('.', ','))
         except OSError as exc:
-            QMessageBox.warning(self, 'Сохранение результатов',
+            QMessageBox.warning(self.win, 'Сохранение результатов',
                                 f'Файл не записан:\n{exc}')
             return None
         return path
@@ -719,7 +719,7 @@ class Method3MeasMixin:
             self._load_screen_file(path)
         else:
             QMessageBox.information(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 f'Снимок {os.path.basename(path)} не найден — '
                 'это измерение ещё не выполнялось.')
 
@@ -746,20 +746,20 @@ class Method3MeasMixin:
             self._m3_snd_stop_clicked()
             return
         if self._m3_seq is not None:
-            QMessageBox.information(self, _M3_TITLE,
+            QMessageBox.information(self.win, _M3_TITLE,
                                     'Идёт сканирование — дождитесь окончания.')
             return
         if not self._m3_carriers:
-            QMessageBox.information(self, _M3_TITLE,
+            QMessageBox.information(self.win, _M3_TITLE,
                                     'Список частот пуст.')
             return
         if not self._m3_sounds:
-            QMessageBox.information(self, _M3_TITLE,
+            QMessageBox.information(self.win, _M3_TITLE,
                                     'Таблица звуков пуста.')
             return
         if getattr(self, '_rfgen', None) is None:
             QMessageBox.information(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 'Подключите генератор ВЧ — и повторите запуск.')
             return
 
@@ -767,7 +767,7 @@ class Method3MeasMixin:
         # источник, что у _m3_point_delta скана
         rbw_hz = getattr(self, '_rbw_hz', None)
         if rbw_hz is None or rbw_hz <= 0:
-            QMessageBox.information(self, _M3_TITLE,
+            QMessageBox.information(self.win, _M3_TITLE,
                                     'Не удалось определить RBW анализатора.')
             return
 
@@ -783,7 +783,7 @@ class Method3MeasMixin:
                      if abs(f - ftrig) < 10]
             if clash:
                 QMessageBox.warning(
-                    self, _M3_TITLE,
+                    self.win, _M3_TITLE,
                     f'Триггерная частота {ftrig:g} Гц совпадает со '
                     f'звуковой ({", ".join(clash)}).\n'
                     'Смените триггерную частоту — прогон отменён.')
@@ -798,7 +798,7 @@ class Method3MeasMixin:
             sel_rows = [r for r in sel_rows if 0 <= r < len(self._m3_carriers)]
             if not sel_rows:
                 QMessageBox.information(
-                    self, _M3_TITLE,
+                    self.win, _M3_TITLE,
                     'Чекбокс «Select» включён — выделите частоты в списке.')
                 return
         else:
@@ -844,7 +844,7 @@ class Method3MeasMixin:
             'Если в папке уже есть файлы результата, они будут '
             'перезаписаны (в том числе скриншоты).\n'
             'Приступить?')
-        box = QMessageBox(self)
+        box = QMessageBox(self.win)
         box.setWindowTitle(_M3_TITLE)
         box.setText(text)
         box.setStyleSheet(Style.DIALOG_BOX)
@@ -921,7 +921,7 @@ class Method3MeasMixin:
         if st is not None:
             wd_ms = max(wd_ms, int(st * 1000 * 3) + 1000)
         seq['stall_ms'] = wd_ms
-        seq['wd'] = QTimer(self)
+        seq['wd'] = QTimer(self.win)
         seq['wd'].setInterval(wd_ms)
         seq['wd'].timeout.connect(self._m3_snd_watchdog)
         seq['wd'].start()
@@ -1292,7 +1292,7 @@ class Method3MeasMixin:
                 self._m3_snd_sweep1()
             else:
                 QMessageBox.warning(
-                    self, _M3_TITLE,
+                    self.win, _M3_TITLE,
                     f'Анализатор не применил спан {seq["span_hz"]:.0f} Гц '
                     '— прогон остановлен. Проверьте RBW.')
                 self._m3_snd_finish(done=False)
@@ -1744,7 +1744,7 @@ class Method3MeasMixin:
             #       f"лимит {seq['stall_ms'] / 1000:.1f} с")
             self._m3_snd_finish(done=False)
             QMessageBox.warning(
-                self, _M3_TITLE,
+                self.win, _M3_TITLE,
                 'Анализатор перестал передавать кадры — прогон остановлен.')
 
     # ------------------------------------------------------------------

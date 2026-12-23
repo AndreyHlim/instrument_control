@@ -14,15 +14,11 @@ from gui.mixins.controls_mixin import ControlsMixin
 from gui.mixins.markers_mixin import MarkersMixin
 from gui.mixins.methods.method1 import Method1Mixin
 from gui.mixins.methods.method2 import Method2Mixin
-from gui.mixins.methods.method3 import Method3GuiMixin
-from gui.mixins.methods.method3_meas import Method3MeasMixin
-from gui.mixins.methods.method3_scan import Method3ScanMixin
 from gui.mixins.panels_mixin import PanelsMixin
 from gui.mixins.plot_actions_mixin import PlotActionsMixin
 from gui.mixins.plot_mixin import PlotMixin
 from gui.mixins.results.method1 import Method1ResultsMixin
 from gui.mixins.results.method2 import Method2ResultsMixin
-from gui.mixins.results.method3 import Method3ResultsMixin
 from gui.mixins.results_mixin import ResultsMixin
 from gui.mixins.rfgen_mixin import RfGenMixin
 from gui.mixins.signals_mixin import SignalsMixin
@@ -128,8 +124,7 @@ class MainWindow(
     PlotActionsMixin, StateMixin, ControlsMixin, MarkersMixin,
     ConnectionMixin, SignalsMixin, AccTracesMixin, WorkDirMixin, SingenMixin,
     TrigMixin, RfGenMixin, Method1ResultsMixin, Method2ResultsMixin,
-    Method2Mixin, Method1Mixin, Method3GuiMixin, Method3ScanMixin,
-    Method3MeasMixin, Method3ResultsMixin,
+    Method2Mixin, Method1Mixin
 ):
     def __init__(self):
         super().__init__()
@@ -163,3 +158,15 @@ class MainWindow(
             self._rfgen = None
         self._set_analyzer_controls_enabled(False)
         event.accept()
+
+    def results_refresh_m3(self) -> None:
+        self._m3.results_refresh_m3()
+
+    def on_waterfall_row_dbl_clicked(self, row: int) -> None:
+        self._m3.on_waterfall_row_dbl_clicked(row)
+
+    def on_waterfall_row_clicked(self, freq_mhz: float) -> None:
+        self._m3.on_waterfall_row_clicked(freq_mhz)
+
+    def _m3_update_sin_regions(self) -> None:
+        self._m3._m3_update_sin_regions()

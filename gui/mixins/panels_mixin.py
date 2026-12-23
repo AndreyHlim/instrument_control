@@ -13,6 +13,7 @@ from gui.controls.methods.method_3 import SECTION_M3
 from gui.controls.rfgen import SECTION_RFGEN
 from gui.controls.singen import SECTION_SINGEN
 from gui.controls.trig import SECTION_TRIG
+from gui.mixins.methods.method3_ctrl import Method3Ctrl
 from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
 
@@ -231,8 +232,9 @@ class PanelsMixin:
         self.settings_method_1()
         # Метод 2: таблица и обработчики (Method2Mixin)
         self.settings_method_2()
-        # Метод 3: таблицы, список, обработчики (Method3Mixin)
-        self.settings_method_3()
+        # Метод 3: контроллер — состояние и механика в объекте
+        self._m3 = Method3Ctrl(self)
+        self._m3.settings_method_3()
 
     def _add_method_section(self, title: str) -> CollapsibleSection:
         """Создать одну секцию метода: свёрнутая, прижата к верху панели."""

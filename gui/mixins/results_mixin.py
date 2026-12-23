@@ -159,8 +159,10 @@ class ResultsMixin:
         lbl = getattr(self, '_m2_res_label', None)
         if lbl is not None:
             lbl.setVisible(False)
-        # Сценическая надпись рендера метода 3 — прячется так же
-        lbl = getattr(self, '_m3_res_label', None)
+        # Сценическая надпись рендера метода 3 — на контроллере
+        ctrl = getattr(self, '_m3', None)
+        lbl = getattr(ctrl, '_m3_res_label', None) \
+            if ctrl is not None else None
         if lbl is not None:
             lbl.setVisible(False)
         self.waterfall_show_freq(None)   # линия несущей водопада — тоже

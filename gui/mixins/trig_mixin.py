@@ -130,8 +130,10 @@ class TrigMixin:
     def _trig_level_tick(self) -> None:
         """100 мс: уровень в полосу, состояние в строку, окно проверки."""
         db = self._trig.last_db
-        seq = getattr(self, '_m3_snd_seq', None)
-        if seq is not None and getattr(self, '_m3_snd_trig', False):
+        ctrl = getattr(self, '_m3', None)
+        seq = getattr(ctrl, '_m3_snd_seq', None) \
+            if ctrl is not None else None
+        if seq is not None and getattr(ctrl, '_m3_snd_trig', False):
             if seq['phase'] in ('sweep_off', 'sweep_on'):
                 state = 'накопление' if seq.get('trig_on') else 'жду сигнал'
                 self.lbl_trig_status.setText(f'микрофон: {state}')
@@ -280,13 +282,15 @@ class TrigMixin:
         """«Trigger»: программная подача сигнала триггера.
 
         Тот же путь, что у реального акустического сигнала: событие
-        проходит фильтр фаз в _m3_snd_on_trigger — вне триггер-режима
+        проходит фильтр фаз — вне триггер-режима
         и вне фаз накопления (подготовка, центровка) сигнал игнорируется,
         в фазе накопления делает ровно то, что сделал бы звук: стартует
         накопление или завершает текущую фазу. Вне прогона нажать можно,
         но прогоню это просто проглотит.
         """
-        seq = getattr(self, '_m3_snd_seq', None)
+        ctrl = getattr(self, '_m3', None)
+        seq = getattr(ctrl, '_m3_snd_seq', None) \
+            if ctrl is not None else None
         if seq is None:
             print('[TRIG] Trigger: прогон не запущен — сигнал не нужен')
             return
@@ -295,4 +299,4 @@ class TrigMixin:
             print(f'[TRIG] Trigger: программный сигнал в фазе {phase}')
         else:
             print(f'[TRIG] Trigger: фаза {phase} — сигнал проигнорирован')
-        self._m3_snd_on_trigger()
+        self._m3._m3_snd_on_trigger()

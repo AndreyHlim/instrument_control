@@ -502,7 +502,8 @@ class PlotMixin:
                 # обновляем при любой смене диапазона
                 self._update_info_labels(x_min, x_max)
 
-                if hasattr(self, '_m3_sin_regions'):
+                # ветка смены окна X:
+                if getattr(self, '_m3', None) is not None:
                     self._m3_update_sin_regions()
 
                 # Подписи по Y: строго каждые 10 дБ
@@ -572,7 +573,8 @@ class PlotMixin:
             self._current_x_min is not None
             and self._current_x_max is not None
         ):
-            if hasattr(self, '_m3_sin_regions'):
+            # ветка rvbw_changed:
+            if getattr(self, '_m3', None) is not None:
                 self._m3_update_sin_regions()
             self._update_info_labels(self._current_x_min, self._current_x_max)
 
@@ -602,7 +604,9 @@ class PlotMixin:
         if hasattr(self, '_acc_traces'):
             self._update_acc_traces(state)
         # Полосы «Линии» во время скана едут за пиком трассы
-        if self._m3_seq is not None and hasattr(self, '_m3_sin_regions'):
+        # в конце update_state, блок полос «Линии»:
+        if getattr(self, '_m3', None) is not None \
+                and self._m3._m3_seq is not None:
             self._m3_update_sin_regions()
 
         # Автопоиск пика для включённых маркеров
