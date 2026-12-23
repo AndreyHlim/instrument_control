@@ -6,4 +6,3 @@ build/
 gui/mixins/methods/settings.py
 calibration.py
 crash.log
-splash_empty.png
