@@ -21,5 +21,7 @@ pyinstaller --onefile --windowed --name "Палитра СИ" \
   --add-data "../gui/interface.ui;gui" \
   --add-data "../gui/icons;gui/icons" \
   --add-data "../gui/icon.ico;gui" \
+  --add-data "../gui/splash.png;gui" \
   --icon "../gui/icon.ico" \
+  --splash "../gui/splash.png" \
   main.py
