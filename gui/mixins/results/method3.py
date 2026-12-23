@@ -19,6 +19,24 @@ from gui.styles import Style
 class Method3ResultsMixin:
     """Миксин: секция «Метод измерений 3» — графики."""
 
+    _NUM = 3          # номер метода
+    _PREFIX = 'm3'    # префикс ключей виджетов секции
+
+    # --- Хелперы ---------------------------------------------------
+
+    def _msec(self):
+        """Секция этого метода на окне."""
+        return getattr(self.win, f'sec_method_{self._NUM}')
+
+    def _mw(self, key: str):
+        """Виджет секции по короткому имени ('scan_start', 'snd_play')."""
+        return self._msec().widgets[f'{self._PREFIX}_{key}']
+
+    def _mtitle(self) -> str:
+        from gui.mixins.methods.settings import NAMES_METHODS
+        return NAMES_METHODS.get(f'name_{self._NUM}',
+                                 f'Метод измерений {self._NUM}')
+
     def _m3_criterion_changed(self, *_args) -> None:
         """Спинбокс критерия: перерисовать график и применить фильтр."""
         self._results_refresh()
@@ -44,7 +62,7 @@ class Method3ResultsMixin:
         — полосы скрыты. Полосы шире окна прибора обрезаются ViewBox
         молча — pyqtgraph делает это сам.
         """
-        if not self.sec_method_3.widgets['check_line_sin'].isChecked():
+        if not self._msec().widgets['check_line_sin'].isChecked():
             for reg in self._m3_sin_regions:
                 reg.hide()
             return
@@ -132,7 +150,7 @@ class Method3ResultsMixin:
         удаляет зарегистрированные элементы и чистит кэш — при
         следующем refresh всё создаётся заново, без битых ссылок.
         """
-        items = self._res_render_items.get(3)
+        items = self._res_render_items.get(self._NUM)
         if items is not None:
             return items
         crit = pg.InfiniteLine(
@@ -159,7 +177,7 @@ class Method3ResultsMixin:
             antialias=False)
         carr_curve.setSymbol(None)
         items = [crit, curve, sel_line, carr_curve]
-        self._res_render_items[3] = items
+        self._res_render_items[self._NUM] = items
 
         self._m3_res_ensure_label()
         return items
@@ -210,7 +228,7 @@ class Method3ResultsMixin:
     def _m3_res_on_click(self, ev) -> None:
         """Клик по полотну результатов: выделить ближайшую строку.
 
-        Только метод 3 и вне сканирования (_m3_seq — замок). Строка
+        только активный метод и вне сканирования (_m3_seq — замок). Строка
         выбирается ближайшей по частоте: частоты строк могут идти не
         по возрастанию (файл мог быть загружен как есть), поэтому
         сравнивается расстояние до значения каждой строки. Выделение
@@ -220,7 +238,7 @@ class Method3ResultsMixin:
         """
         if getattr(self, '_m3_seq', None) is not None:
             return   # идёт сканирование — мышь не меняет выделение
-        if getattr(self, '_active_method_num', None) != 3:
+        if getattr(self, '_active_method_num', None) != self._NUM:
             return
         if ev.button() != Qt.MouseButton.LeftButton or ev.double():
             return
@@ -252,7 +270,7 @@ class Method3ResultsMixin:
         захлопывания нет: прокрутка водопада сигналов таблицы не
         порождает.
         """
-        if getattr(self, '_active_method_num', None) != 3:
+        if getattr(self, '_active_method_num', None) != self._NUM:
             return
         if getattr(self, '_m3_seq', None) is not None:
             return   # идёт сканирование — мышь не меняет выделение
@@ -284,12 +302,12 @@ class Method3ResultsMixin:
         Строка без частоты в столбце 0 линии не получает.
         """
         if getattr(self, '_res_render_items', None) is None \
-                or 3 not in self._res_render_items:
+                or self._NUM not in self._res_render_items:
             return
         t = getattr(self, '_m3_results', None)
         if t is None:
             return
-        sel_line = self._res_render_items[3][2]
+        sel_line = self._res_render_items[self._NUM][2]
         lbl = getattr(self, '_m3_res_label', None)
         row = self._m3_res_sel_row()
         freq = self._m3_parse_cell(t.item(row, 0)) \
@@ -370,8 +388,7 @@ class Method3ResultsMixin:
         """
         crit, curve, _sel_line, carr_curve = self._m3_res_items()
         t = getattr(self, '_m3_results', None)
-        crit_val = float(self.m3_criterion.value()) \
-            if getattr(self, 'm3_criterion', None) is not None else 0.0
+        crit_val = float(self._mw('criterion').value())
 
         xs: list[float] = []
         ys: list[float] = []

@@ -21,9 +21,7 @@ from pyqtgraph.exporters import ImageExporter
 
 from constants import MARKER_TRACES, TRACE_ACC, TRACE_HOLD, TRACE_OFF, TRACE_ON
 from gui.mixins.methods import calibration
-from gui.mixins.methods.method3 import _M3_TITLE
 from gui.mixins.methods.method3_scan import M3_PING_SPAN_HZ
-from gui.mixins.methods.settings import METHOD3
 from gui.styles import Style, plot_export_color
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
@@ -38,11 +36,34 @@ _M3_SND_STALL_MS = 5000     # watchdog: кадры не приходят дол�
 _M3_SND_CORE_FRAC = 0.30
 _M3_SND_SETTLE_MS = 500  # выдержка после set_cf перед контрольной развёрткой
 _M3_SND_ACC_RU = {'Максимум': 'max', 'Минимум': 'min', 'Средний': 'aver'}
-_M3_SND_DIR = METHOD3['folder_name']   # папка метода
 
 
 class Method3MeasMixin:
     """Миксин: секция «Метод измерений 3» — измерения по списку."""
+
+    _NUM = 3          # номер метода
+    _PREFIX = 'm3'    # префикс ключей виджетов секции
+
+    # ------------------------------------------------------------------
+    # Хелперы
+    # ------------------------------------------------------------------
+
+    def _msec(self):
+        """Секция этого метода на окне."""
+        return getattr(self.win, f'sec_method_{self._NUM}')
+
+    def _mw(self, key: str):
+        """Виджет секции по короткому имени ('scan_start', 'snd_play')."""
+        return self._msec().widgets[f'{self._PREFIX}_{key}']
+
+    def _mk(self, key: str) -> str:
+        """Полное имя ключа виджета ('snd_select' → 'm3_snd_select')."""
+        return f'{self._PREFIX}_{key}'
+
+    def _mtitle(self) -> str:
+        from gui.mixins.methods.settings import NAMES_METHODS
+        return NAMES_METHODS.get(f'name_{self._NUM}',
+                                 f'Метод измерений {self._NUM}')
 
     # ------------------------------------------------------------------
     # Список носителей: редактирование и навигация
@@ -137,16 +158,17 @@ class Method3MeasMixin:
         rows = sorted({i.row() for i in self._m3_results.selectedIndexes()})
         if len(rows) != 1:
             QMessageBox.information(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 'Выделите одну строку в результатах сканирования.')
             return
         it = self._m3_results.item(rows[0], 0)
         freq = self._m3_parse_cell(it)
         if freq is None:
             return
+        freq = float(round(freq))
         if freq in self._m3_carriers:
             QMessageBox.warning(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 f'Частота {self._m1_fmt_mhz(freq)} МГц '
                 'уже есть в списке.')
             return
@@ -197,6 +219,7 @@ class Method3MeasMixin:
                     f'Строка {i + 1}: ожидалось одно числовое значение.\n'
                     f'Содержимое строки: {txt!r}\nЗагрузка прервана.')
                 return None
+            v = round(v)
             if math.isfinite(v) and v > 0:
                 rows.append(v)
             else:
@@ -239,7 +262,7 @@ class Method3MeasMixin:
         if item is None:
             return   # повторный вызов после уже сделанного коммита
         self._m3_snd_pending = None
-        f = hz / 1e6
+        f = float(round(hz / 1e6))
         if f in self._m3_carriers:
             if editor is not None:
                 self._m3_snd_editor_close(editor)
@@ -247,7 +270,7 @@ class Method3MeasMixin:
             if row >= 0:
                 self._m3_sounds_list.takeItem(row)
             QMessageBox.warning(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 f'Частота {self._m1_fmt_mhz(f)} МГц уже есть в списке.')
             return
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -292,7 +315,7 @@ class Method3MeasMixin:
     def _m3_fill_sounds_table(self, carrier: float | None) -> None:
         """Залить таблицу звуков активного носителя (или пустую).
 
-        Столбец 0 — шаблон METHOD3, нередактируемый: частота звука
+        Столбец 0 — нередактируемый: частота звука
         едина для всех носителей. Столбцы 1–2 — данные носителя;
         без носителя — пустые.
         """
@@ -348,7 +371,7 @@ class Method3MeasMixin:
     def _m3_sounds_item_changed(self, item) -> None:
         """Правка ячейки измерений: записать в данные активного носителя.
 
-        Столбец 0 нередактируем (шаблон METHOD3). Без активного
+        Столбец 0 нередактируем. Без активного
         носителя править нечего — ячейки и так пустые.
         """
         if self._m3_suppress or self._m3_active_carrier is None:
@@ -564,12 +587,10 @@ class Method3MeasMixin:
                'либо файл не записан.')
         QMessageBox.information(self.win, 'Сохранение результатов', msg)
 
-    @staticmethod
-    def _m3_snd_result_ext() -> str:
-        """
-        Расширение файлов результата: из METHOD3,
+    def _m3_snd_result_ext(self) -> str:
+        """Расширение файлов результата: из self._mcfg,
         при отсутствии — '.txt'."""
-        ext = METHOD3.get('extension_result', '.txt')
+        ext = self._mcfg.get('extension_result', '.txt')
         return ext if ext.startswith('.') else '.' + ext
 
     def _m3_snd_write_result(self, f_nom: float) -> str | None:
@@ -597,13 +618,13 @@ class Method3MeasMixin:
         except Exception:
             g_prd, g_prm = '1', '1'
         try:
-            type_m3_meas = self.sec_method_3.widgets['m3_snd_type'].isChecked()
-            Kai = list(calibration.Lm_dB(mode=type_m3_meas))
+            Kai = list(calibration.Lm_dB(
+                mode=self._mw('snd_type').isChecked()))
         except Exception:
             Kai = [1] * len(self._m3_sounds)
 
         lines: list[str] = []
-        criteria = METHOD3.get('criteria', 0)
+        criteria = self._mcfg.get('criteria', 0)
         for r, (on, off) in enumerate(data):
             if on-off > criteria:
                 v = round(10.0 * math.log10(
@@ -615,7 +636,7 @@ class Method3MeasMixin:
             lines.append(f'{v}\t{Kai[r]}\n')
 
         path = os.path.join(
-            self.work_dir(), _M3_SND_DIR,
+            self.work_dir(), self._m3_snd_dir,
             f'{f_nom:g} MHz' + self._m3_snd_result_ext())
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -654,7 +675,8 @@ class Method3MeasMixin:
         f_snd = int(round(self._m3_sounds[seq['si']]))
         name = self._m3_snd_shot_name(f_nom, f_snd)
         try:
-            shots = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots')
+            shots = os.path.join(
+                self.work_dir(), self._m3_snd_dir, 'ScreenShots')
             os.makedirs(shots, exist_ok=True)
 
             # PNG: полотно 'transparent' уходит в файл альфа-каналом —
@@ -713,13 +735,13 @@ class Method3MeasMixin:
         if f_nom is None:
             return
         f_snd = self._m3_sounds[row]
-        path = os.path.join(self.work_dir(), _M3_SND_DIR, 'ScreenShots',
+        path = os.path.join(self.work_dir(), self._m3_snd_dir, 'ScreenShots',
                             self._m3_snd_shot_name(f_nom, f_snd) + '.json')
         if os.path.isfile(path):
             self._load_screen_file(path)
         else:
             QMessageBox.information(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 f'Снимок {os.path.basename(path)} не найден — '
                 'это измерение ещё не выполнялось.')
 
@@ -746,20 +768,20 @@ class Method3MeasMixin:
             self._m3_snd_stop_clicked()
             return
         if self._m3_seq is not None:
-            QMessageBox.information(self.win, _M3_TITLE,
+            QMessageBox.information(self.win, self._mtitle(),
                                     'Идёт сканирование — дождитесь окончания.')
             return
         if not self._m3_carriers:
-            QMessageBox.information(self.win, _M3_TITLE,
+            QMessageBox.information(self.win, self._mtitle(),
                                     'Список частот пуст.')
             return
         if not self._m3_sounds:
-            QMessageBox.information(self.win, _M3_TITLE,
+            QMessageBox.information(self.win, self._mtitle(),
                                     'Таблица звуков пуста.')
             return
         if getattr(self, '_rfgen', None) is None:
             QMessageBox.information(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 'Подключите генератор ВЧ — и повторите запуск.')
             return
 
@@ -767,7 +789,7 @@ class Method3MeasMixin:
         # источник, что у _m3_point_delta скана
         rbw_hz = getattr(self, '_rbw_hz', None)
         if rbw_hz is None or rbw_hz <= 0:
-            QMessageBox.information(self.win, _M3_TITLE,
+            QMessageBox.information(self.win, self._mtitle(),
                                     'Не удалось определить RBW анализатора.')
             return
 
@@ -783,22 +805,22 @@ class Method3MeasMixin:
                      if abs(f - ftrig) < 10]
             if clash:
                 QMessageBox.warning(
-                    self.win, _M3_TITLE,
+                    self.win, self._mtitle(),
                     f'Триггерная частота {ftrig:g} Гц совпадает со '
                     f'звуковой ({", ".join(clash)}).\n'
                     'Смените триггерную частоту — прогон отменён.')
                 return
 
-        w = self.sec_method_3.widgets
+        w = self._msec().widgets
         # Список носителей прогона: с чекбоксом «Select» — выделенные
         # в списке частоты (в порядке следования), без него — все
-        if w['m3_snd_select'].isChecked():
+        if w[self._PREFIX + '_snd_select'].isChecked():
             sel_rows = sorted(
                 {i.row() for i in self._m3_sounds_list.selectedIndexes()})
             sel_rows = [r for r in sel_rows if 0 <= r < len(self._m3_carriers)]
             if not sel_rows:
                 QMessageBox.information(
-                    self.win, _M3_TITLE,
+                    self.win, self._mtitle(),
                     'Чекбокс «Select» включён — выделите частоты в списке.')
                 return
         else:
@@ -806,10 +828,10 @@ class Method3MeasMixin:
 
         # Сводка настроек вместо короткого «Да/Нет» — как в методах 1 и 2
         freqs_str = (f'Только выделенные ({len(sel_rows)} шт.)'
-                     if w['m3_snd_select'].isChecked()
+                     if w[self._PREFIX + '_snd_select'].isChecked()
                      else f'Весь список ({len(sel_rows)} шт.)')
         folder_line = (f'Папка:\t\t'
-                       f'{os.path.join(self.work_dir(), _M3_SND_DIR)}\n')
+                       f'{os.path.join(self.work_dir(), self._m3_snd_dir)}\n')
         # Источник звука: триггер-режим — внешний; иначе — выбранная
         # радиокнопка секции генератора НЧ. Уровень — из tb_lvl_sound
         if self._m3_snd_trig:
@@ -828,11 +850,11 @@ class Method3MeasMixin:
         gen_line = f'{src_txt}{lvl_txt}'
         text = (
             f'Запуск измерений по частотам.\n\nИзмерение сигнала:\n'
-            f'Накоплений:\t{int(w["m3_snd_s_count"].value())} трассы '
-            f'{w["m3_snd_s_acc"].currentText()}\n'
+            f'Накоплений:\t{int(w[self._mk("snd_s_count")].value())} трассы'
+            f' {w[self._mk("snd_s_acc")].currentText()}\n'
             f'Измерение шума:\n'
-            f'Накоплений:\t{int(w["m3_snd_n_count"].value())} трассы '
-            f'{w["m3_snd_n_acc"].currentText()}\n\n'
+            f'Накоплений:\t{int(w[self._mk("snd_n_count")].value())} трассы '
+            f'{w[self._mk("snd_n_acc")].currentText()}\n\n'
             f'Детектор:\t{self.combo_det.currentText() or "—"}\n'
             f'RBW:\t\t{rbw_hz:g} Гц\n'
             f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
@@ -845,7 +867,7 @@ class Method3MeasMixin:
             'перезаписаны (в том числе скриншоты).\n'
             'Приступить?')
         box = QMessageBox(self.win)
-        box.setWindowTitle(_M3_TITLE)
+        box.setWindowTitle(self._mtitle())
         box.setText(text)
         box.setStyleSheet(Style.DIALOG_BOX)
         box.setStandardButtons(QMessageBox.StandardButton.Yes
@@ -873,11 +895,9 @@ class Method3MeasMixin:
 
         # Полосы «Линии»: включаются на время прогона, как при скане;
         # исходное состояние чекбокса восстановит финиш
-        sec = getattr(self, 'sec_method_3', None)
-        if sec is not None:
-            self._m3_sin_restore = \
-                sec.widgets['check_line_sin'].isChecked()
-            sec.widgets['check_line_sin'].setChecked(True)
+        self._m3_sin_restore = \
+            self._msec().widgets['check_line_sin'].isChecked()
+        self._msec().widgets['check_line_sin'].setChecked(True)
 
         self._m3_snd_span_restore = self._freq_text_to_hz(self.label_span)
         self._m3_snd_mainvis_restore = \
@@ -887,8 +907,8 @@ class Method3MeasMixin:
         self._results_expand()
 
         # Настройки пакетов: S — «звук включён», N — «звук выключен»
-        s_kind = _M3_SND_ACC_RU[w['m3_snd_s_acc'].currentText()]
-        n_kind = _M3_SND_ACC_RU[w['m3_snd_n_acc'].currentText()]
+        s_kind = _M3_SND_ACC_RU[w[self._PREFIX + '_snd_s_acc'].currentText()]
+        n_kind = _M3_SND_ACC_RU[w[self._PREFIX + '_snd_n_acc'].currentText()]
 
         seq = {
             'carriers': [self._m3_carriers[r] for r in sel_rows],
@@ -907,8 +927,10 @@ class Method3MeasMixin:
                           for t in (1, 2)},
             'first': True,
             'cur_span_hz': self._m3_snd_span_restore,
-            's_kind': s_kind, 's_n': int(w['m3_snd_s_count'].value()),
-            'n_kind': n_kind, 'n_n': int(w['m3_snd_n_count'].value()),
+            's_kind': s_kind, 's_n': int(
+                w[self._PREFIX + '_snd_s_count'].value()),
+            'n_kind': n_kind, 'n_n': int(
+                w[self._PREFIX + '_snd_n_count'].value()),
         }
 
         self._m3_snd_seq = seq
@@ -1016,10 +1038,9 @@ class Method3MeasMixin:
         self.but_sound_on.setEnabled(not locked)
         self._m3_snd_btn_play.setText(
             'Стоп' if locked else 'Запуск измерения')
-        for name in ('m3_snd_s_acc', 'm3_snd_s_count',
-                     'm3_snd_n_acc', 'm3_snd_n_count', 'm3_snd_select',
-                     'm3_snd_type'):
-            w = self.sec_method_3.widgets.get(name)
+        for short in ('snd_s_acc', 'snd_s_count', 'snd_n_acc',
+                      'snd_n_count', 'snd_select', 'snd_type'):
+            w = self._msec().widgets.get(self._mk(short))
             if w is not None:
                 w.setEnabled(not locked)
         self._m3_snd_btn_play.setToolTip(
@@ -1292,7 +1313,7 @@ class Method3MeasMixin:
                 self._m3_snd_sweep1()
             else:
                 QMessageBox.warning(
-                    self.win, _M3_TITLE,
+                    self.win, self._mtitle(),
                     f'Анализатор не применил спан {seq["span_hz"]:.0f} Гц '
                     '— прогон остановлен. Проверьте RBW.')
                 self._m3_snd_finish(done=False)
@@ -1718,7 +1739,7 @@ class Method3MeasMixin:
         if f_snd is not None:
             self.tb_freq_sin.setValue(f_snd)
         self._m3_snd_singen_freq_restore = None
-        sec = getattr(self, 'sec_method_3', None)
+        sec = self._msec()
         if sec is not None \
                 and getattr(self, '_m3_sin_restore', None) is not None:
             sec.widgets['check_line_sin'].setChecked(self._m3_sin_restore)
@@ -1744,7 +1765,7 @@ class Method3MeasMixin:
             #       f"лимит {seq['stall_ms'] / 1000:.1f} с")
             self._m3_snd_finish(done=False)
             QMessageBox.warning(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 'Анализатор перестал передавать кадры — прогон остановлен.')
 
     # ------------------------------------------------------------------

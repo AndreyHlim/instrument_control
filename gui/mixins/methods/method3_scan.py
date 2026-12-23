@@ -19,7 +19,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QMessageBox, QTableWidgetItem
 
 from constants import ADD_TRACE_MODE, TRACE_HOLD, TRACE_ON
-from gui.mixins.methods.method3 import _CENTER, _M3_TITLE
+from gui.mixins.methods.method3 import _CENTER
 from instruments.sg8 import SG8
 
 # Что пишет столбец «∆, dB»:
@@ -31,7 +31,6 @@ from instruments.sg8 import SG8
 #   'onoff' — разница «вкл−выкл»: Lsb − медиана трассы (пол).
 #            0 дБ = боковая в шуме, растёт с заметностью модуляции
 M3_PING_SPAN_HZ = 100_000   # широкий спан поиска первой частоты
-_M3_DELTA_MODE = 'span'
 _M3_TRACE_LIMIT = 1e20    # уровни выше — служебный мусор прибора ('9.91E37')
 _M3_SETTLE_FRAMES = 1     # чистых кадров выждать после перестройки
 _M3_PING_MAX_TRIES = 8     # попыток пинга на точку (мусор + пик у края)
@@ -47,6 +46,28 @@ _M3_BAND_CORE_FRAC = 0.30
 
 class Method3ScanMixin:
     """Миксин: секция «Метод измерений 3» — сканирование."""
+
+    _NUM = 3          # номер метода
+    _PREFIX = 'm3'    # префикс ключей виджетов секции
+
+    # --- Хелперы ---------------------------------------------------
+
+    def _msec(self):
+        """Секция этого метода на окне."""
+        return getattr(self.win, f'sec_method_{self._NUM}')
+
+    def _mw(self, key: str):
+        """Виджет секции по короткому имени ('scan_start', 'snd_play')."""
+        return self._msec().widgets[f'{self._PREFIX}_{key}']
+
+    def _mk(self, key: str) -> str:
+        """Полное имя ключа виджета ('snd_select' → 'm3_snd_select')."""
+        return f'{self._PREFIX}_{key}'
+
+    def _mtitle(self) -> str:
+        from gui.mixins.methods.settings import NAMES_METHODS
+        return NAMES_METHODS.get(f'name_{self._NUM}',
+                                 f'Метод измерений {self._NUM}')
 
     def _m3_scan_ranges(self) -> list[tuple[float, float, float]]:
         """Заполненные строки таблицы диапазонов: (начало, конец, шаг), МГц."""
@@ -92,40 +113,40 @@ class Method3ScanMixin:
             return
         if self._trace_worker is None:
             QMessageBox.information(
-                self.win, _M3_TITLE, 'Анализатор не подключён.')
+                self.win, self._mtitle(), 'Анализатор не подключён.')
             return
         if self._rfgen is None:
             QMessageBox.information(
-                self.win, _M3_TITLE, 'Генератор ВЧ не подключён.')
+                self.win, self._mtitle(), 'Генератор ВЧ не подключён.')
             return
         if not self._rfgen_out_on:
             QMessageBox.information(
-                self.win, _M3_TITLE, 'Выход генератора ВЧ выключен.')
+                self.win, self._mtitle(), 'Выход генератора ВЧ выключен.')
             return
         ranges = self._m3_scan_ranges()
         if not ranges or len(ranges) != self._m3_ranges.rowCount():
             QMessageBox.information(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 'Таблица диапазонов пуста или содержит неполные строки.')
             return
         for s, e, _st in ranges:
             if s * 1e6 < SG8.FREQ_MIN_HZ or e * 1e6 > SG8.FREQ_MAX_HZ:
                 QMessageBox.information(
-                    self.win, _M3_TITLE,
+                    self.win, self._mtitle(),
                     f'Диапазон {self._m1_fmt_mhz(s)}…'
                     f'{self._m1_fmt_mhz(e)} МГц вне пределов генератора '
                     f'(10 МГц…8 ГГц).')
                 return
 
-        w = self.sec_method_3.widgets
+        w = self._msec().widgets
 
         # Вид накопления: резолв ДО включения НЧ и очистки таблицы —
         # при браке (или отмене в подтверждении) ничего не меняем
-        kind_text = w['m3_trace_mode'].currentText()
+        kind_text = w[self._mk('trace_mode')].currentText()
         kind_code = ADD_TRACE_MODE.get(kind_text)
         if kind_code is None:
             QMessageBox.warning(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 f'Неизвестный режим накопления «{kind_text}» — '
                 'сканирование не запущено.')
             return
@@ -186,7 +207,7 @@ class Method3ScanMixin:
                         'freq_hz': None,
                         'peak_hz': None,     # центр после поискового пинга
                         'phase': 'idle', 'watchdog': None,
-                        'n': int(w['m3_traces_count'].value()),
+                        'n': int(w[self._mk('traces_count')].value()),
                         'got': 0,           # счётчик кадров пакета
                         'freqs': None,      # сетка текущей точки, Гц
                         'points': 0,
@@ -367,7 +388,7 @@ class Method3ScanMixin:
                 seq['ping_tries'] = seq.get('ping_tries', 0) + 1
                 if seq['ping_tries'] > _M3_PING_MAX_TRIES:
                     QMessageBox.warning(
-                        self.win, _M3_TITLE,
+                        self.win, self._mtitle(),
                         'Анализатор не перестроился на начальную '
                         'частоту — сканирование остановлено.')
                     self._m3_finish()
@@ -378,7 +399,7 @@ class Method3ScanMixin:
                 seq['ping_tries'] = seq.get('ping_tries', 0) + 1
                 if seq['ping_tries'] > _M3_PING_MAX_TRIES:
                     QMessageBox.warning(
-                        self, _M3_TITLE,
+                        self.win, self._mtitle(),
                         'Трасса не содержит данных — '
                         'сканирование остановлено.')
                     self._m3_finish()
@@ -415,7 +436,7 @@ class Method3ScanMixin:
                 if seq['ping_tries'] > _M3_PING_MAX_TRIES:
                     if peak is None:
                         QMessageBox.warning(
-                            self.win, _M3_TITLE,
+                            self.win, self._mtitle(),
                             'Трасса не содержит данных — '
                             'сканирование остановлено.')
                         self._m3_finish()
@@ -450,7 +471,7 @@ class Method3ScanMixin:
                 seq['ping_tries'] = seq.get('ping_tries', 0) + 1
                 if seq['ping_tries'] > _M3_PING_MAX_TRIES:
                     QMessageBox.warning(
-                        self.win, _M3_TITLE,
+                        self.win, self._mtitle(),
                         'Трасса не содержит данных — '
                         'сканирование остановлено.')
                     self._m3_finish()
@@ -579,7 +600,7 @@ class Method3ScanMixin:
             parts.append(
                 f'пик пинга: {self._m1_fmt_mhz(seq["peak_hz"] / 1e6)} МГц')
         QMessageBox.warning(
-            self.win, _M3_TITLE,
+            self.win, self._mtitle(),
             'Сканирование не завершилось (таймаут).\n'
             + ', '.join(parts) + '.')
         self._m3_finish()
@@ -613,9 +634,9 @@ class Method3ScanMixin:
         seq['nom_dev_hz'] = f_peak_hz - seq['f_nom_mhz'] * 1e6
 
         try:
-            if _M3_DELTA_MODE == 'am':
+            if self._delta_mode == 'am':
                 delta = self._m3_point_am_delta(seq, f_peak_hz, carr)
-            elif _M3_DELTA_MODE == 'onoff':
+            elif self._delta_mode == 'onoff':
                 delta = self._m3_point_onoff_delta(seq, f_peak_hz)
             else:
                 delta = self._m3_point_delta(seq, f_peak_hz)
@@ -924,7 +945,7 @@ class Method3ScanMixin:
         self._results_refresh()
         if done:
             QMessageBox.information(
-                self.win, _M3_TITLE,
+                self.win, self._mtitle(),
                 f'Сканирование завершено: обработано точек — '
                 f'{seq["points"]}.')
 
@@ -941,12 +962,12 @@ class Method3ScanMixin:
         посреди точки уронила бы сбор данных. Программные setCurrentText
         от автомата не блокируются — setEnabled на сигналы не влияет.
         """
-        w = self.sec_method_3.widgets
-        for key in ('m3_scan_start', 'm3_res_open', 'm3_res_save',
-                    'm3_res_clear', 'm3_to_meas', 'm3_criterion',
-                    'm3_traces_count', 'm3_trace_mode',
-                    'm3_filter_criterion', 'm3_merge_wide'):
-            w[key].setEnabled(not locked)
+        w = self._msec().widgets
+        for short in ('scan_start', 'res_open', 'res_save',
+                      'res_clear', 'to_meas', 'criterion',
+                      'traces_count', 'trace_mode',
+                      'filter_criterion', 'merge_wide'):
+            w[self._mk(short)].setEnabled(not locked)
         for combo in (getattr(self, 'trc_1_on', None),
                       getattr(self, 'trc_1_acc', None)):
             if combo is not None:
@@ -993,7 +1014,7 @@ class Method3ScanMixin:
 
     def _m3_confirm(self, ranges) -> bool:
         """Подтверждение и сводка настроек сканирования (как в методе 1)."""
-        w = self.sec_method_3.widgets
+        w = self._msec().widgets
         span_hz = self._freq_text_to_hz(self.label_span)
         fs_hz = getattr(self, 'tb_freq_sin').value()
         span_str = self._format_freq(span_hz) if span_hz is not None else '—'
@@ -1004,14 +1025,14 @@ class Method3ScanMixin:
             f'Span:\t\t{span_str}\n'
             f'Звук:\t\t{fs_hz:g} Гц\n'
             f'Рабочая папка:\t{self.work_dir()}\n'
-            f'Накопление:\t{int(w["m3_traces_count"].value())} '
-            f'трассы {w["m3_trace_mode"].currentText()}\n'
+            f'Накопление:\t{int(w[self._mk("traces_count")].value())} '
+            f'трассы {w[self._mk("trace_mode")].currentText()}\n'
             f'Аттенюатор:\t{self.label_atten.text().strip() or "—"} дБ\n'
             f'Предусилитель:\t{self.combo_preamp.currentText() or "—"}\n'
             f'Калибровка:\t{self.transducer.currentText().strip() or "—"}\n'
             '\n\nПриступить?')
         return QMessageBox.question(
-            self.win, _M3_TITLE, text) is QMessageBox.StandardButton.Yes
+            self.win, self._mtitle(), text) is QMessageBox.StandardButton.Yes
 
     def _m3_set_single(self) -> None:
         """Перевести развёртку в Single — перед накоплением первой точки.
@@ -1054,7 +1075,7 @@ class Method3ScanMixin:
         # f2 — последняя частота в таблице (для текста сообщения)
         f2 = next((v for v in reversed(freqs) if v is not None), None)
         box = QMessageBox(self.win)
-        box.setWindowTitle(_M3_TITLE)
+        box.setWindowTitle(self._mtitle())
         if f2 is not None and f2 > f_start_mhz:
             box.setText(
                 f'Частотный диапазон от {self._m1_fmt_mhz(f_start_mhz)} '

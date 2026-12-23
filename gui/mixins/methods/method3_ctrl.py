@@ -9,8 +9,8 @@ class Method3Ctrl(Method3GuiMixin, Method3MeasMixin,
 
     def __init__(self, win):
         self.win = win
-        self.num = 3
         self.sec_method_3 = win.sec_method_3
+        self._mcfg_init()
 
     def __getattr__(self, name):
         """Оконные ресурсы (worker, трассы, маркеры, водопад) — прозрачный

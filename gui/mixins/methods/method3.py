@@ -45,10 +45,8 @@ from gui.controls.acc_progress import AccProgress
 from gui.controls.controls import FreqLineEdit
 from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM, SECTION_M3_MID,
                                            SECTION_M3_SND)
-from gui.mixins.methods.settings import METHOD3, NAMES_METHODS
 from gui.styles import M1_ROW_H, M2_HDR_H, Style
 
-_M3_TITLE = NAMES_METHODS.get('name_3', 'Метод измерений 3')
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 
 
@@ -176,6 +174,37 @@ class M3SndFreqDelegate(QStyledItemDelegate):
 class Method3GuiMixin:
     """Миксин: секция «Метод измерений 3» — GUI и элементы секции."""
 
+    _NUM = 3          # номер метода
+    _PREFIX = 'm3'    # префикс ключей виджетов секции
+
+    # --- Хелперы ---------------------------------------------------
+
+    def _msec(self):
+        """Секция этого метода на окне."""
+        return getattr(self.win, f'sec_method_{self._NUM}')
+
+    def _mw(self, key: str):
+        """Виджет секции по короткому имени ('scan_start', 'snd_play')."""
+        return self._msec().widgets[f'{self._PREFIX}_{key}']
+
+    def _mk(self, key: str) -> str:
+        """Полное имя ключа виджета ('snd_select' → 'm3_snd_select')."""
+        return f'{self._PREFIX}_{key}'
+
+    def _mtitle(self) -> str:
+        from gui.mixins.methods.settings import NAMES_METHODS
+        return NAMES_METHODS.get(f'name_{self._NUM}',
+                                 f'Метод измерений {self._NUM}')
+
+    def _mcfg_init(self) -> None:
+        """Конфиг метода: словарь настроек и шаблон звуков.
+        Метод 4 переопределяет целиком."""
+        from gui.mixins.methods.settings import METHOD3
+        self._mcfg = METHOD3
+        self._m3_sounds = [float(v) for v in METHOD3.get('sounds', [])]
+        self._m3_snd_dir = METHOD3.get('folder_name', '')
+        self._delta_mode = 'span'   # читает _m3_point_delta скана
+
     def settings_method_3(self) -> None:
         """Собрать содержимое секции: таблицы, список, привязки.
 
@@ -190,7 +219,6 @@ class Method3GuiMixin:
         self._m3_carriers: list[float] = []   # порядок списка носителей, МГц
         self._m3_carrier_data: dict[float, list] = {}  # носитель → значения
         self._m3_active_carrier: float | None = None
-        self._m3_sounds: list[float] = []     # шаблон строк (частоты звуков)
         self._m3_check_busy = False   # повторный вход в проверку полноты
         self._m3_snd_pending: QListWidgetItem | None = None  # «Добавить»
         # Полосы «Линии» на основном графике: создаём лениво при первом
@@ -199,32 +227,32 @@ class Method3GuiMixin:
 
         self._m3_ranges = M3RangesTable(0, 3)
         self._setup_m3_ranges()
-        self.sec_method_3.add_row_layout('', self._m3_ranges)
+        self._msec().add_row_layout('', self._m3_ranges)
 
-        self.sec_method_3.add_inputs(SECTION_M3_MID)
+        self._msec().add_inputs(SECTION_M3_MID)
 
         self._m3_results = QTableWidget(0, 3)
         self._setup_m3_results()
-        m3_row = self.sec_method_3.content_layout.rowCount()
-        self.sec_method_3.add_row_layout('', self._m3_results)
+        m3_row = self._msec().content_layout.rowCount()
+        self._msec().add_row_layout('', self._m3_results)
         # add_row_layout ставит Preferred по вертикали — вернуть
         # растяжение: строка таблицы забирает свободную высоту секции
         self._m3_results.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.sec_method_3.content_layout.setRowStretch(m3_row, 1)
+        self._msec().content_layout.setRowStretch(m3_row, 1)
 
-        self.sec_method_3.add_inputs(SECTION_M3_BOTTOM)
-        self.sec_method_3.add_row_layout('', self._m3_build_sounds_row())
-        self.sec_method_3.add_inputs(SECTION_M3_SND)
+        self._msec().add_inputs(SECTION_M3_BOTTOM)
+        self._msec().add_row_layout('', self._m3_build_sounds_row())
+        self._msec().add_inputs(SECTION_M3_SND)
 
         self._m3_wire_controls()
         self._m3_seq_stop = False   # флаг прерывания скана
         # Ход накопления 'k/K' в спинбоксе количества трасс
-        self._m3_acc_prog = AccProgress(self.sec_method_3.widgets[
-            'm3_traces_count'])
+        self._m3_acc_prog = AccProgress(self._msec().widgets[
+            self._mk('traces_count')])
         # Контент секции растягивается, когда секция раскрыта на всю
         # панель (политику секции переключает _m3_section_toggled)
-        self.sec_method_3.content_widget.setSizePolicy(
+        self._msec().content_widget.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     # --- Настройка таблиц ---------------------------------------------------
@@ -275,7 +303,7 @@ class Method3GuiMixin:
                 continue
             self._m3_check_busy = True
             box = QMessageBox(self.win)
-            box.setWindowTitle(_M3_TITLE)
+            box.setWindowTitle(self._mtitle())
             box.setText(f'Строка {r + 1} диапазонов заполнена не полностью.')
             box.addButton(
                 'Заполнить', QMessageBox.ButtonRole.YesRole)
@@ -307,8 +335,8 @@ class Method3GuiMixin:
         как и требует ТЗ.
         """
         t = self._m3_results
-        if self.sec_method_3.widgets['m3_filter_criterion'].isChecked():
-            crit = float(self.m3_criterion.value())
+        if self._msec().widgets[self._mk('filter_criterion')].isChecked():
+            crit = float(self._mw('criterion').value())
             for r in range(t.rowCount()):
                 v = self._m3_parse_cell(t.item(r, 2))
                 t.setRowHidden(r, v is not None and v < crit)
@@ -325,10 +353,10 @@ class Method3GuiMixin:
         объединять нечего — непрерывные блоки определены через
         отсутствие скрытых строк. При включении — разблокируется.
         """
-        w = self.sec_method_3.widgets
+        w = self._msec().widgets
         if not checked:
-            w['m3_merge_wide'].setChecked(False)
-        w['m3_merge_wide'].setEnabled(checked)
+            w[self._mk('merge_wide')].setChecked(False)
+        w[self._mk('merge_wide')].setEnabled(checked)
         self._m3_apply_filter()
 
     def _setup_m3_results(self) -> None:
@@ -369,7 +397,7 @@ class Method3GuiMixin:
         В блоке из двух и более строк скрываются все, кроме строки
         с максимальным ∆ (при равенстве — первая).
         """
-        if not self.sec_method_3.widgets['m3_merge_wide'].isChecked():
+        if not self._msec().widgets[self._mk('merge_wide')].isChecked():
             return
         t = self._m3_results
         blocks: list[list[tuple[int, float | None]]] = []
@@ -398,10 +426,10 @@ class Method3GuiMixin:
                     t.setRowHidden(row, True)
 
     def _setup_m3_sounds(self) -> None:
-        """Таблица звуков: заголовки из METHOD3, нумерация отключена,
+        """Таблица звуков: заголовки из self._mcfg, нумерация отключена,
         редактирование по двойному клику во всех столбцах."""
         t = self._m3_sounds_table
-        t.setHorizontalHeaderLabels(list(METHOD3.get(
+        t.setHorizontalHeaderLabels(list(self._mcfg.get(
             'header_table_result', ['1', '2', '3'])))
         t.setStyleSheet(Style.TABLE_BOX + '\n' + Style.TEXT_BOX)
         t.setSelectionBehavior(
@@ -515,7 +543,7 @@ class Method3GuiMixin:
 
     def _m3_wire_controls(self) -> None:
         """Подсказки и обработчики контролов секции."""
-        w = self.sec_method_3.widgets
+        w = self._msec().widgets
         for key, tip in (
             ('m3_criterion', 'Критерий поиска, dB (линия на графике)'),
             ('check_line_sin', 'Показать полосы боковых частот на графике'),
@@ -537,35 +565,34 @@ class Method3GuiMixin:
             ('m3_snd_select', 'Измерять только выделенные в списке частоты'),
         ):
             w[key].setToolTip(tip)
-        self.m3_criterion = w['m3_criterion']
-        w['m3_snd_s_acc'].setCurrentText('Максимум')
-        w['m3_snd_n_acc'].setCurrentText('Средний')
-        self._m3_snd_btn_play = w['m3_snd_play']
-        w['m3_snd_play'].clicked.connect(self._m3_snd_play_clicked)
-        self.m3_criterion.valueChanged.connect(self._m3_criterion_changed)
-        w['m3_scan_start'].clicked.connect(self._m3_scan_start_clicked)
-        w['m3_scan_stop'].clicked.connect(self._m3_scan_stop_clicked)
-        w['m3_res_open'].clicked.connect(self._m3_res_open_clicked)
-        w['m3_res_save'].clicked.connect(self._m3_res_save_clicked)
-        w['m3_res_clear'].clicked.connect(self._m3_res_clear_clicked)
-        w['m3_to_meas'].clicked.connect(self._m3_to_meas_clicked)
+        w[self._mk('snd_s_acc')].setCurrentText('Максимум')
+        w[self._mk('snd_n_acc')].setCurrentText('Средний')
+        self._m3_snd_btn_play = w[self._mk('snd_play')]
+        w[self._mk('snd_play')].clicked.connect(self._m3_snd_play_clicked)
+        self._mw('criterion').valueChanged.connect(self._m3_criterion_changed)
+        w[self._mk('scan_start')].clicked.connect(
+            self._m3_scan_start_clicked)
+        w[self._mk('scan_stop')].clicked.connect(
+            self._m3_scan_stop_clicked)
+        w[self._mk('res_open')].clicked.connect(self._m3_res_open_clicked)
+        w[self._mk('res_save')].clicked.connect(self._m3_res_save_clicked)
+        w[self._mk('res_clear')].clicked.connect(self._m3_res_clear_clicked)
+        w[self._mk('to_meas')].clicked.connect(self._m3_to_meas_clicked)
         # «Объединять широкие» доступна только при включённом фильтре
-        w['m3_merge_wide'].setEnabled(False)
-        w['m3_filter_criterion'].toggled.connect(self._m3_filter_toggled)
-        w['m3_merge_wide'].toggled.connect(self._m3_apply_filter)
+        w[self._mk('merge_wide')].setEnabled(False)
+        w[self._mk('filter_criterion')].toggled.connect(
+            self._m3_filter_toggled)
+        w[self._mk('merge_wide')].toggled.connect(self._m3_apply_filter)
         # Диапазоны и звуки — при первом раскрытии секции
-        self.sec_method_3.header_button.toggled.connect(
+        self._msec().header_button.toggled.connect(
             self._m3_section_toggled)
         # Полосы «Линии»: чекбокс и звуковая частота управляют видимостью.
-        # tb_freq_sin создаётся в initialization_form_elements_singen,
-        # который идёт ПОСЛЕ settings_panels — на этот момент его ещё
-        # нет: привязку откладываем (флаг _m3_sin_wire_pending)
+        # tb_freq_sin создаётся после settings_panels — привязку откладываем
         w['check_line_sin'].toggled.connect(self._m3_update_sin_regions)
         tb = getattr(self, 'tb_freq_sin', None)
         if tb is not None:
             tb.valueChanged.connect(self._m3_update_sin_regions)
         else:
-            # Флаг читает initialization_form_elements_singen на окне
             self.win._m3_sin_wire_pending = True
 
     def _m3_section_toggled(self, checked: bool) -> None:
@@ -578,7 +605,7 @@ class Method3GuiMixin:
             # раскрытой: setChecked(True) синхронно перезапустит
             # этот обработчик в ветке checked, и False-действия
             # (сжатие) не выполнятся
-            self.sec_method_3.header_button.setChecked(True)
+            self._msec().header_button.setChecked(True)
             return
         self._m3_apply_section_stretch(False)
 
@@ -591,7 +618,7 @@ class Method3GuiMixin:
         свободную высоту панели (таблица результатов тянется на всю
         высоту окна); свёрнута — Maximum, свободное место снова уходит
         спейсеру внизу панели, остальные секции не тронуты."""
-        sec = self.sec_method_3
+        sec = self._msec()
         if expanded:
             sec.setSizePolicy(QSizePolicy.Policy.Expanding,
                               QSizePolicy.Policy.Expanding)
@@ -610,10 +637,10 @@ class Method3GuiMixin:
         sec.updateGeometry()
 
     def _m3_load_data(self) -> None:
-        """Первое раскрытие: шаблон строк по METHOD3, список пуст.
+        """Первое раскрытие: шаблон строк по self._mcfg, список пуст.
 
         Список носителей наполняется только кнопкой «В измерения»
-        (или кнопкой "Добавить") (или файлом, или кнопкой "ДобавитЬ");
+        (или файлом, или кнопкой "Добавить");
         таблица показывает строки-звуки без значений — пользователь видит
         структуру будущего измерения. Данные настроек считаются верными —
         проверок при заливке нет.
@@ -621,8 +648,8 @@ class Method3GuiMixin:
         if self._m3_loaded:
             return
         self._m3_loaded = True
-        self._m3_sounds = [float(v) for v in METHOD3.get('sounds', [])]
-        self._m3_fill_ranges(METHOD3.get('ranges_search', []))
+        self._m3_sounds = [float(v) for v in self._mcfg.get('sounds', [])]
+        self._m3_fill_ranges(self._mcfg.get('ranges_search', []))
         self._m3_carriers = []
         self._m3_carrier_data = {}
         self._m3_active_carrier = None
@@ -703,7 +730,7 @@ class Method3GuiMixin:
             item.setText('')
         self._m3_suppress = False
         QMessageBox.warning(
-            self.win, _M3_TITLE,
+            self.win, self._mtitle(),
             'Значение должно быть положительным числом.\n'
             '«Конец» — строго больше «Начала» своей строки\n'
             'и не больше «Начала» следующей строки.')
@@ -801,7 +828,7 @@ class Method3GuiMixin:
         self._m3_apply_filter()
 
     def _m3_fill_ranges(self, rows: list[tuple]) -> None:
-        """Залить таблицу диапазонов из METHOD3['ranges_search'].
+        """Залить таблицу диапазонов из self._mcfg.
 
         rows — список кортежей из трёх float: (начало, конец, шаг).
         Глушитель обязателен: itemChanged заливки триггерит
