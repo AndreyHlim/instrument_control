@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout
 from gui.controls.controls import CollapsibleSection
 from gui.spectrogram import Waterfall
 from gui.styles import FONT_SIZE_CTRL, PLOT_LABEL_FONT_FAMILY, Style
+from gui.waterfall_history import WaterfallHistory
 
 
 class WaterfallMixin:
@@ -69,13 +70,42 @@ class WaterfallMixin:
 
     def add_waterfall_data_frame(self, levels, freq_mhz=None,
                                  freqs=None, carr_hz=None) -> None:
-        """Добавить строку в data-историю водопада (скан метода 3).
+        """Добавить строку в data-историю водопада (скан метода).
 
         freq_mhz — номинал точки, МГц; freqs — сетка, Гц; carr_hz —
         фактическая частота несущей, Гц (опора отклонения маркера).
+        Вызов идёт с контроллера, но через делегирование self здесь —
+        окно: историю выбирает контроллер, чей скан идёт (_m3_seq/
+        _m4_seq); у объекта со своей _wf_hist — его история. Если
+        прикреплена чужая (смену секции сделали посреди скана), запись
+        в свою идёт без переключения экрана — данные не теряются.
         """
-        self._waterfall.add_data_frame(levels, freq_mhz=freq_mhz,
-                                       freqs=freqs, carr_hz=carr_hz)
+        wf = getattr(self, '_waterfall', None)
+        if wf is None:
+            return
+        hist = getattr(self, '_wf_hist', None)
+        if hist is None:
+            # self — окно: владелец — контроллер с идущим сканом,
+            # без сканов — прикреплённая история
+            for name in ('_m4', '_m3'):
+                ctrl = getattr(self, name, None)
+                if ctrl is not None \
+                        and getattr(ctrl, '_m3_seq', None) is not None:
+                    hist = getattr(ctrl, '_wf_hist', None)
+                    break
+            else:
+                hist = getattr(wf, '_hist', None)
+        if hist is None:
+            return
+        if hist is getattr(wf, '_hist', None):
+            wf.add_data_frame(levels, freq_mhz=freq_mhz, freqs=freqs,
+                              carr_hz=carr_hz)
+            return
+        cols = wf._buf.shape[1] if wf._buf is not None else wf.COLS
+        if cols is None:
+            return
+        hist.ensure(cols)
+        hist.append(levels, freq_mhz=freq_mhz, freqs=freqs, carr_hz=carr_hz)
 
     def waterfall_show_freq(self, freq_mhz: float | None) -> None:
         """Прокрутить водопад к частоте строки результатов (data).
@@ -92,6 +122,29 @@ class WaterfallMixin:
         self._waterfall.set_mode(
             self._waterfall.MODE_DATA if data
             else self._waterfall.MODE_LIVE)
+
+    def waterfall_attach(self, ctrl) -> None:
+        """Прикрепить историю контроллера к водопаду.
+
+        У контроллера лениво создаётся своя WaterfallHistory; владелец —
+        номер метода контроллера (_NUM). Пустая история переводит водопад
+        в live, непустая — в data (поведение set_history).
+        """
+        wf = getattr(self, '_waterfall', None)
+        if wf is None:
+            return
+        hist = getattr(ctrl, '_wf_hist', None)
+        if hist is None:
+            hist = WaterfallHistory()
+            ctrl._wf_hist = hist
+        wf.set_history(hist, f'm{getattr(ctrl, "_NUM", "")}')
+
+    def waterfall_owner(self) -> int | None:
+        """Номер метода-владельца прикреплённой истории
+        (для роутинга кликов).
+        """
+        wf = getattr(self, '_waterfall', None)
+        return wf.owner_num() if wf is not None else None
 
     def waterfall_trim_data(self, freq_mhz: float) -> None:
         """Согласовать историю водопада с перезаписью таблицы сканом."""

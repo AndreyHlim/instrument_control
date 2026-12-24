@@ -81,6 +81,7 @@ class PlotActionsMixin:
 
     def _on_pausa_toggled(self, checked: bool) -> None:
         """Переключение паузы кнопкой."""
+        print(f'[PAUSE-BTN] checked={checked}, _paused был {self._paused}')
         self._paused = checked
 
     def _set_paused(self, paused: bool) -> None:
@@ -595,7 +596,13 @@ class PlotActionsMixin:
             self._update_markers_legend()
         self._m1_refresh_unit()
 
-        # --- Пауза в самом конце: перекрывает всё, что могло её снять ---
+        # Гасим взведённый до паузы дебаунс окна X: его выстрел после
+        # _set_paused(True) снял бы паузу и перестроил прибор (set_cf/
+        # set_span), затерев показанный Hold-кадр живым. Программная
+        # смена окна — не пользовательское действие: прибору двигаться
+        # незачем, и pending обязан не дожить до выстрела.
+        self._x_debounce.stop()
+        self._pending_x_range = None
         self._set_paused(True)
 
     def _load_acc_traces(self, p: dict) -> None:

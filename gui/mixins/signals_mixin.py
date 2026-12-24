@@ -26,7 +26,6 @@ class SignalsMixin:
             (self.sec_sweep, 'sweep'),
             (self.sec_traces, 'traces'),
             (self.sec_singen, 'singen'),
-            (self.sec_singen, 'singen'),
             (self.sec_rfgen, 'rfgen'),
         ):
             if ctrl == 'connect':

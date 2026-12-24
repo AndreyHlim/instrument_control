@@ -110,6 +110,14 @@ class ResultsMixin:
         """
         if checked:
             self._active_method_num = num
+            # Водопад — на историю раскрываемого метода: непустая сразу
+            # показывается в data, пустая переводит виджет в live
+            ctrl = getattr(self, f'_m{num}', None)
+            if (
+                ctrl is not None
+                and getattr(ctrl, '_wf_hist', None) is not None
+            ):
+                self.waterfall_attach(ctrl)
             self._results_reset()
             self._results_refresh()
             return

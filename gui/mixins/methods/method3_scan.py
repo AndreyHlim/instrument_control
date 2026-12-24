@@ -154,6 +154,10 @@ class Method3ScanMixin:
         if not self._m3_confirm(ranges):
             return
 
+        # Своя история — прикрепляем ДО trim/очистки: все операции
+        # водопада ниже (trim, clear) действуют только на неё
+        self.waterfall_attach(self)
+
         # Сохранение/перезапись результатов: спросить ДО любых изменений —
         # отмена в диалоге не оставляет включённой НЧ-генерации и полос
         if not self._m3_results_trim(ranges[0][0]):
@@ -161,10 +165,9 @@ class Method3ScanMixin:
 
         # Загруженная из файла история не доживает до скана: новое
         # измерение пишет свою, свежую — старая файловая только путала бы
-        # клики (флаг _data_loaded). Очищаем здесь — выше точки отказа
-        # (trim, подтверждение) водопад ещё цел
-        if getattr(self, '_waterfall', None) is not None \
-                and self._waterfall._data_loaded:
+        # клики (флаг loaded у истории). Очищаем здесь — до этой точки
+        # водопад ещё цел
+        if self._wf_hist.loaded:
             self.waterfall_clear_data()
 
         # Открываем секцию с графиком-водопадом
@@ -1085,21 +1088,22 @@ class Method3ScanMixin:
             box.setText(
                 f'Результаты с частот от {self._m1_fmt_mhz(f_start_mhz)} '
                 'МГц уже есть в таблице.\nПерезаписать их?')
-        box.addButton('Перезаписать', QMessageBox.ButtonRole.YesRole)
+        b_rew = box.addButton('Перезаписать', QMessageBox.ButtonRole.YesRole)
         b_clear = box.addButton('Очистить таблицу',
                                 QMessageBox.ButtonRole.NoRole)
         box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
         box.exec()
+        clicked = box.clickedButton()
         if box.clickedButton() is b_clear:
             t.setRowCount(0)
             self.waterfall_clear_data()      # водопад — тоже
             self._results_refresh()
             return True
-        if box.clickedButton() is not None:   # «Перезаписать»
+        if clicked is b_rew:
             for r in reversed(overlap):
                 t.removeRow(r)
             self._m3_apply_filter()
-            self.waterfall_trim_data(f_start_mhz)   # и здесь
+            self.waterfall_trim_data(f_start_mhz)
             self._results_refresh()
             return True
-        return False   # «Отмена»
+        return False   # «Отмена» и всё прочее

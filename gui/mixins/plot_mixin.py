@@ -445,6 +445,15 @@ class PlotMixin:
         if new_span <= 0:
             return
 
+        # Окно без фактического изменения — не перестраивать прибор:
+        # set_cf/set_span «на месте» ломают паузу и вгоняют прибор в
+        # лишний цикл перестройки (кадр с теми же границами)
+        if self._current_x_min is not None \
+                and self._current_x_max is not None \
+                and abs(x_min - self._current_x_min) < 1.0 \
+                and abs(x_max - self._current_x_max) < 1.0:
+            return
+
         # Отправляем в Гц — прибору так удобнее
         self._user_send(f'set_cf:{new_center}')
         self._user_send(f'set_span:{new_span}')
@@ -464,12 +473,13 @@ class PlotMixin:
             state: снимок состояния из TraceWorker.state_ready. Поля со
                 значением None не опрашивались в этом кадре и пропускаются.
         """
-
+        self._state_dbg = getattr(self, '_state_dbg', 0) + 1
         if getattr(self, '_paused', False):
             return
 
         # График
         self._curve.setData(state.freqs, state.levels)
+        self._state_dbg2 = getattr(self, '_state_dbg2', 0) + 1
         # Кэш последнего полного кадра — для поиска пика маркерами
         if state.freqs:
             self._last_freqs = state.freqs
@@ -700,3 +710,24 @@ class PlotMixin:
             self._curve.setVisible(visible)
         self._update_acc_legend()
         self._update_markers_legend()
+
+    def plot_set_x_window(self, x_min: float, x_max: float) -> None:
+        """Поставить окно X графика и кэш окна прибора синхронно.
+
+        Вызывается программно (двойной клик по водопаду, загрузка
+        снимка): guard глушит sigRangeChanged, кэш _current_x_min/max
+        пишется на ОКНЕ — там же, где его читает ветка синхронизации
+        в update_state. Прямые присваивания self._current_x_min из
+        контроллера методов создают теневой атрибут на контроллере и
+        кэш окна не трогают — отсюда рассинхрон «вид ↔ кэш».
+        """
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        self._updating_from_state = True
+        try:
+            vb.setRange(xRange=(x_min, x_max), padding=0)
+            self._current_x_min = x_min
+            self._current_x_max = x_max
+            self._update_x_grid(x_min, x_max)
+            self._update_info_labels(x_min, x_max)
+        finally:
+            self._updating_from_state = False

@@ -44,6 +44,7 @@ from function import resource_path
 from gui.controls.acc_progress import AccProgress
 from gui.controls.controls import FreqLineEdit
 from gui.styles import M1_ROW_H, M2_HDR_H, Style
+from gui.waterfall_history import WaterfallHistory
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
 
@@ -237,6 +238,7 @@ class Method3GuiMixin:
         self._m3_check_busy = False
         self._m3_snd_pending: QListWidgetItem | None = None
         self._m3_sin_regions: list = []
+        self._wf_hist = WaterfallHistory()   # история водопада этого метода
 
         self._m3_ranges = M3RangesTable(0, 3)
         self._setup_m3_ranges()
@@ -933,6 +935,7 @@ class Method3GuiMixin:
         if rows is None:
             return
         self._m3_fill_results(rows)
+        self.waterfall_attach(self)     # очистить именно свою историю
         self.waterfall_clear_data()
         self._results_refresh()
         self._results_expand()
@@ -1000,6 +1003,8 @@ class Method3GuiMixin:
                 is not QMessageBox.StandardButton.Yes:
             return
         t.setRowCount(0)
+        self.waterfall_attach(self)     # очистить именно свою историю
+        self.waterfall_clear_data()
         self.waterfall_clear_data()
         self._results_refresh()
 
@@ -1039,19 +1044,10 @@ class Method3GuiMixin:
                 w.blockSignals(False)
         self._update_acc_legend()
 
-        # Окно X — на диапазон строки: иначе кривая вне видимой области
-        self._updating_from_state = True
-        try:
-            vb = self.plotWidget.getPlotItem().getViewBox()
-            vb.setRange(xRange=(float(x_hz[0]), float(x_hz[-1])),
-                        padding=0)
-            self._current_x_min = float(x_hz[0])
-            self._current_x_max = float(x_hz[-1])
-            self._update_x_grid(self._current_x_min, self._current_x_max)
-            self._update_info_labels(self._current_x_min,
-                                     self._current_x_max)
-        finally:
-            self._updating_from_state = False
+        # Окно X — на диапазон строки: и вид, и кэш окна прибора —
+        # единым методом на ОКНЕ (у контроллера прямые присваивания
+        # кэша уходят в тень и не доходят до PlotMixin)
+        self.plot_set_x_window(float(x_hz[0]), float(x_hz[-1]))
 
         # Полосы «Линии»: _acc_clear их спрятал (потеряли опору) —
         # перерисовать ПОСЛЕ обновления окна X и кэша _current_x_min/
@@ -1062,5 +1058,11 @@ class Method3GuiMixin:
         # ранее запланированных отложенных действий загрузки.
         QTimer.singleShot(0, self._m3_update_sin_regions)
 
-        # Пауза — в самом конце: перекрывает всё, что могло её снять
+        # Гасим взведённый до паузы дебаунс окна X: его выстрел после
+        # _set_paused(True) снял бы паузу и перестроил прибор (set_cf/
+        # set_span), затерев показанный Hold-кадр живым. Программная
+        # смена окна — не пользовательское действие: прибору двигаться
+        # незачем, и pending обязан не дожить до выстрела.
+        self._x_debounce.stop()
+        self._pending_x_range = None
         self._set_paused(True)

@@ -166,13 +166,29 @@ class MainWindow(
         self._m4.results_refresh_m4()
 
     def on_waterfall_row_dbl_clicked(self, row: int) -> None:
-        (self._m4 if self._active_method_num == 4
-         else self._m3).on_waterfall_row_dbl_clicked(row)
+        """Двойной клик по водопаду: строку обрабатывает владелец истории.
+
+        Владелец — метод, чья история прикреплена к водопаду; без
+        прикрепления (историй ещё не было) — активный метод, а при
+        закрытых секциях — метод 3 (прежнее поведение).
+        """
+        owner = self.waterfall_owner() or self._active_method_num
+        ctrl = getattr(self, f'_m{owner}', None) if owner else self._m3
+        if ctrl is not None:
+            ctrl.on_waterfall_row_dbl_clicked(row)
 
     def on_waterfall_row_clicked(self, freq_mhz: float) -> None:
-        # Каждый контроллер сам гасит вызов, если его метод не активен
-        self._m3.on_waterfall_row_clicked(freq_mhz)
-        self._m4.on_waterfall_row_clicked(freq_mhz)
+        """Клик по водопаду: подсвечивает таблицу владельца истории.
+
+        Роутинг — по владельцу прикреплённой истории, а не бродкастом:
+        после сканов обоих методов клик по строкам истории m4 подсвечивает
+        таблицу m4. Контроллер сам гасит вызов, если его секция не активна
+        (guard на _active_method_num внутри остаётся страховкой).
+        """
+        owner = self.waterfall_owner() or self._active_method_num
+        ctrl = getattr(self, f'_m{owner}', None) if owner else self._m3
+        if ctrl is not None:
+            ctrl.on_waterfall_row_clicked(freq_mhz)
 
     def _m3_update_sin_regions(self) -> None:
         """Полосы «Линии»: обслуживает тот метод, у которого идёт скан
