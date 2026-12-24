@@ -10,10 +10,12 @@ from gui.controls.controls import CollapsibleSection
 from gui.controls.methods.method_1 import SECTION_M1
 from gui.controls.methods.method_2 import SECTION_M2
 from gui.controls.methods.method_3 import SECTION_M3
+from gui.controls.methods.method_4 import SECTION_M4
 from gui.controls.rfgen import SECTION_RFGEN
 from gui.controls.singen import SECTION_SINGEN
 from gui.controls.trig import SECTION_TRIG
 from gui.mixins.methods.method3_ctrl import Method3Ctrl
+from gui.mixins.methods.method4_ctrl import Method4Ctrl
 from gui.mixins.methods.settings import NAMES_METHODS
 from gui.styles import Style
 
@@ -219,7 +221,9 @@ class PanelsMixin:
         for num, (title, schema) in enumerate(
                 ((self._method_title(1), SECTION_M1),
                  (self._method_title(2), SECTION_M2),
-                 (self._method_title(3), SECTION_M3)), start=1):
+                 (self._method_title(3), SECTION_M3),
+                 (self._method_title(4), SECTION_M4),
+                 ), start=1):
             section = self._add_method_section(title)
             section.add_inputs(schema)
             setattr(self, f'sec_method_{num}', section)
@@ -234,7 +238,10 @@ class PanelsMixin:
         self.settings_method_2()
         # Метод 3: контроллер — состояние и механика в объекте
         self._m3 = Method3Ctrl(self)
-        self._m3.settings_method_3()
+        self._m3.settings_method()
+        # Метод 4:
+        self._m4 = Method4Ctrl(self)   # после создания секции
+        self._m4.settings_method()
 
     def _add_method_section(self, title: str) -> CollapsibleSection:
         """Создать одну секцию метода: свёрнутая, прижата к верху панели."""

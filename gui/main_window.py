@@ -162,11 +162,29 @@ class MainWindow(
     def results_refresh_m3(self) -> None:
         self._m3.results_refresh_m3()
 
+    def results_refresh_m4(self) -> None:
+        self._m4.results_refresh_m4()
+
     def on_waterfall_row_dbl_clicked(self, row: int) -> None:
-        self._m3.on_waterfall_row_dbl_clicked(row)
+        (self._m4 if self._active_method_num == 4
+         else self._m3).on_waterfall_row_dbl_clicked(row)
 
     def on_waterfall_row_clicked(self, freq_mhz: float) -> None:
+        # Каждый контроллер сам гасит вызов, если его метод не активен
         self._m3.on_waterfall_row_clicked(freq_mhz)
+        self._m4.on_waterfall_row_clicked(freq_mhz)
 
     def _m3_update_sin_regions(self) -> None:
-        self._m3._m3_update_sin_regions()
+        """Полосы «Линии»: обслуживает тот метод, у которого идёт скан
+        или прогон; при простое — активный (раскрытый) метод."""
+        for name in ('_m4', '_m3'):
+            ctrl = getattr(self, name, None)
+            if ctrl is not None and (ctrl._m3_seq is not None
+                                     or ctrl._m3_snd_seq is not None):
+                ctrl._m3_update_sin_regions()
+                return
+        # Ничего не идёт — простой: рисует активная секция
+        active = getattr(self, '_active_method_num', None)
+        ctrl = getattr(self, f'_m{active}', None) if active else None
+        if ctrl is not None:
+            ctrl._m3_update_sin_regions()

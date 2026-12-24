@@ -43,8 +43,6 @@ from constants import TRACE_HOLD, TRACE_ON
 from function import resource_path
 from gui.controls.acc_progress import AccProgress
 from gui.controls.controls import FreqLineEdit
-from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM, SECTION_M3_MID,
-                                           SECTION_M3_SND)
 from gui.styles import M1_ROW_H, M2_HDR_H, Style
 
 _CENTER = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
@@ -196,6 +194,20 @@ class Method3GuiMixin:
         return NAMES_METHODS.get(f'name_{self._NUM}',
                                  f'Метод измерений {self._NUM}')
 
+    def _m3_snd_table_h(self, rows: int | None = None) -> int:
+        """Высота таблицы результатов и списка частот.
+
+        rows — число строк; None — под все строки метода (метод 3:
+        строк заведомо немного). Метод 4 переопределяет на семь строк:
+        диапазонов может быть много — остальное прокручивается.
+        """
+        n = len(self._m3_sounds) if rows is None else rows
+        return max(64, M2_HDR_H + n * M1_ROW_H + 2)
+
+    def _m3_snd_fmt(self, f_hz: float) -> str:
+        """Текст частоты звука в столбце 0 таблицы звуков."""
+        return self._m1_fmt_mhz(f_hz)
+
     def _mcfg_init(self) -> None:
         """Конфиг метода: словарь настроек и шаблон звуков.
         Метод 4 переопределяет целиком."""
@@ -205,53 +217,49 @@ class Method3GuiMixin:
         self._m3_snd_dir = METHOD3.get('folder_name', '')
         self._delta_mode = 'span'   # читает _m3_point_delta скана
 
-    def settings_method_3(self) -> None:
-        """Собрать содержимое секции: таблицы, список, привязки.
+    def _m3_sections(self) -> tuple:
+        from gui.controls.methods.method_3 import (SECTION_M3_BOTTOM,
+                                                   SECTION_M3_MID,
+                                                   SECTION_M3_SND)
+        return SECTION_M3_MID, SECTION_M3_BOTTOM, SECTION_M3_SND
 
-        Схемы применяются частями: таблицы вставляются между ними —
-        порядок рядов соответствует техзаданию.
-        """
+    def settings_method(self) -> None:
+        """Сборка содержимого секции: таблицы, список, привязки.
+        Схемы и классы таблиц — из свойств секции."""
         self._m3_loaded = False
-        self._m3_suppress = False          # глушитель сигналов при заливке
+        self._m3_suppress = False
         self._m3_edit_backup: tuple[int, int, str] | None = None
-        self._m3_seq: dict | None = None   # замок сканирования (заготовка)
+        self._m3_seq: dict | None = None
         self._m3_snd_seq: dict | None = None
-        self._m3_carriers: list[float] = []   # порядок списка носителей, МГц
-        self._m3_carrier_data: dict[float, list] = {}  # носитель → значения
+        self._m3_carriers: list[float] = []
+        self._m3_carrier_data: dict[float, list] = {}
         self._m3_active_carrier: float | None = None
-        self._m3_check_busy = False   # повторный вход в проверку полноты
-        self._m3_snd_pending: QListWidgetItem | None = None  # «Добавить»
-        # Полосы «Линии» на основном графике: создаём лениво при первом
-        # показе — до сборки графика addItem роняет
+        self._m3_check_busy = False
+        self._m3_snd_pending: QListWidgetItem | None = None
         self._m3_sin_regions: list = []
 
         self._m3_ranges = M3RangesTable(0, 3)
         self._setup_m3_ranges()
         self._msec().add_row_layout('', self._m3_ranges)
 
-        self._msec().add_inputs(SECTION_M3_MID)
+        self._msec().add_inputs(self._m3_sections()[0])
 
         self._m3_results = QTableWidget(0, 3)
         self._setup_m3_results()
         m3_row = self._msec().content_layout.rowCount()
         self._msec().add_row_layout('', self._m3_results)
-        # add_row_layout ставит Preferred по вертикали — вернуть
-        # растяжение: строка таблицы забирает свободную высоту секции
         self._m3_results.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._msec().content_layout.setRowStretch(m3_row, 1)
 
-        self._msec().add_inputs(SECTION_M3_BOTTOM)
+        self._msec().add_inputs(self._m3_sections()[1])
         self._msec().add_row_layout('', self._m3_build_sounds_row())
-        self._msec().add_inputs(SECTION_M3_SND)
+        self._msec().add_inputs(self._m3_sections()[2])
 
         self._m3_wire_controls()
-        self._m3_seq_stop = False   # флаг прерывания скана
-        # Ход накопления 'k/K' в спинбоксе количества трасс
+        self._m3_seq_stop = False
         self._m3_acc_prog = AccProgress(self._msec().widgets[
             self._mk('traces_count')])
-        # Контент секции растягивается, когда секция раскрыта на всю
-        # панель (политику секции переключает _m3_section_toggled)
         self._msec().content_widget.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -542,29 +550,35 @@ class Method3GuiMixin:
     # --- Привязки и загрузка данных ---------------------------------------
 
     def _m3_wire_controls(self) -> None:
-        """Подсказки и обработчики контролов секции."""
+        """Подсказки и обработчики контролов секции.
+
+        Ключи — короткие с _mk(): метод выполняется и у наследников
+        (метод 4), литеральные 'm3_…' там не существуют. check_line_sin
+        — общий ключ секции (без префикса) — обрабатывается отдельно.
+        """
         w = self._msec().widgets
+        w['check_line_sin'].setToolTip(
+            'Показать полосы боковых частот на графике')
         for key, tip in (
-            ('m3_criterion', 'Критерий поиска, dB (линия на графике)'),
-            ('check_line_sin', 'Показать полосы боковых частот на графике'),
-            ('m3_traces_count', 'Количество накапливаемых трасс'),
-            ('m3_trace_mode', 'Правило объединения трасс'),
-            ('m3_scan_start', 'Начать сканирование'),
-            ('m3_scan_stop', 'Остановить сканирование'),
-            ('m3_res_open', 'Загрузить частоты из файла'),
-            ('m3_res_save', 'Сохранить частоты в файл'),
-            ('m3_res_clear', 'Очистить таблицу результатов сканирования'),
-            ('m3_to_meas', 'Перенести результаты в измерения'),
-            ('m3_filter_criterion', 'Показывать только сигналы выше критерия'),
-            ('m3_merge_wide', 'Объединять соседние широкие сигналы'),
-            ('m3_snd_s_acc', 'Вид накопления пакета «звук включён» (S)'),
-            ('m3_snd_s_count', 'Развёрток в пакете «звук включён» (S)'),
-            ('m3_snd_n_acc', 'Вид накопления пакета «звук выключен» (N)'),
-            ('m3_snd_n_count', 'Развёрток в пакете «звук выключен» (N)'),
-            ('m3_snd_play', 'Запуск измерения по списку'),
-            ('m3_snd_select', 'Измерять только выделенные в списке частоты'),
+            ('criterion', 'Критерий поиска, dB (линия на графике)'),
+            ('traces_count', 'Количество накапливаемых трасс'),
+            ('trace_mode', 'Правило объединения трасс'),
+            ('scan_start', 'Начать сканирование'),
+            ('scan_stop', 'Остановить сканирование'),
+            ('res_open', 'Загрузить частоты из файла'),
+            ('res_save', 'Сохранить частоты в файл'),
+            ('res_clear', 'Очистить таблицу результатов сканирования'),
+            ('to_meas', 'Перенести результаты в измерения'),
+            ('filter_criterion', 'Показывать только сигналы выше критерия'),
+            ('merge_wide', 'Объединять соседние широкие сигналы'),
+            ('snd_s_acc', 'Вид накопления пакета «звук включён» (S)'),
+            ('snd_s_count', 'Развёрток в пакете «звук включён» (S)'),
+            ('snd_n_acc', 'Вид накопления пакета «звук выключен» (N)'),
+            ('snd_n_count', 'Развёрток в пакете «звук выключен» (N)'),
+            ('snd_play', 'Запуск измерения по списку'),
+            ('snd_select', 'Измерять только выделенные в списке частоты'),
         ):
-            w[key].setToolTip(tip)
+            w[self._mk(key)].setToolTip(tip)
         w[self._mk('snd_s_acc')].setCurrentText('Максимум')
         w[self._mk('snd_n_acc')].setCurrentText('Средний')
         self._m3_snd_btn_play = w[self._mk('snd_play')]
@@ -648,7 +662,6 @@ class Method3GuiMixin:
         if self._m3_loaded:
             return
         self._m3_loaded = True
-        self._m3_sounds = [float(v) for v in self._mcfg.get('sounds', [])]
         self._m3_fill_ranges(self._mcfg.get('ranges_search', []))
         self._m3_carriers = []
         self._m3_carrier_data = {}
@@ -657,11 +670,8 @@ class Method3GuiMixin:
         self._m3_sounds_list.clear()
         self._m3_suppress = False
         self._m3_fill_sounds_table(None)
-        st = self._m3_sounds_table
-        st.setFixedHeight(
-            max(64, M2_HDR_H + len(self._m3_sounds) * M1_ROW_H + 2))
-        self._m3_sounds_list.setFixedHeight(
-            max(64, M2_HDR_H + len(self._m3_sounds) * M1_ROW_H + 2))
+        self._m3_sounds_table.setFixedHeight(self._m3_snd_table_h())
+        self._m3_sounds_list.setFixedHeight(self._m3_snd_table_h())
         self._results_refresh()
 
     # --- Таблица диапазонов: валидация и правки ---------------------------

@@ -65,6 +65,26 @@ class Method3MeasMixin:
         return NAMES_METHODS.get(f'name_{self._NUM}',
                                  f'Метод измерений {self._NUM}')
 
+    def _m3_snd_trig_arm(self) -> None:
+        """Триггер-режим: микрофон жив и триггерная частота не совпадает
+        ни с одной звуковой таблицы — иначе собственный тон триггернёт
+        прогон (когерентность на совпадающей частоте проходит).
+        Методы без триггера переопределяют на безусловное False."""
+        trig = getattr(self, '_trig', None)
+        self._m3_snd_trig = (trig is not None and trig.alive
+                             and self.check_acoustic_trig.isChecked())
+        if self._m3_snd_trig:
+            ftrig = trig.freq_hz
+            clash = [f'{f:g} Гц' for f in self._m3_sounds
+                     if abs(f - ftrig) < 10]
+            if clash:
+                QMessageBox.warning(
+                    self.win, self._mtitle(),
+                    f'Триггерная частота {ftrig:g} Гц совпадает со '
+                    f'звуковой ({", ".join(clash)}).\n'
+                    'Смените триггерную частоту — прогон отменён.')
+                self._m3_snd_trig = False
+
     # ------------------------------------------------------------------
     # Список носителей: редактирование и навигация
     # ------------------------------------------------------------------
@@ -793,23 +813,7 @@ class Method3MeasMixin:
                                     'Не удалось определить RBW анализатора.')
             return
 
-        # Триггер-режим: микрофон жив и триггерная частота не совпадает
-        # ни с одной звуковой таблицы — иначе собственный тон триггернёт
-        # прогон (когерентность на совпадающей частоте проходит)
-        trig = getattr(self, '_trig', None)
-        self._m3_snd_trig = (trig is not None and trig.alive
-                             and self.check_acoustic_trig.isChecked())
-        if self._m3_snd_trig:
-            ftrig = trig.freq_hz
-            clash = [f'{f:g} Гц' for f in self._m3_sounds
-                     if abs(f - ftrig) < 10]
-            if clash:
-                QMessageBox.warning(
-                    self.win, self._mtitle(),
-                    f'Триггерная частота {ftrig:g} Гц совпадает со '
-                    f'звуковой ({", ".join(clash)}).\n'
-                    'Смените триггерную частоту — прогон отменён.')
-                return
+        self._m3_snd_trig_arm()
 
         w = self._msec().widgets
         # Список носителей прогона: с чекбоксом «Select» — выделенные
@@ -950,8 +954,6 @@ class Method3MeasMixin:
 
         self._trace_worker.state_ready.connect(self._m3_snd_on_frame)
         self._trace_worker.sweeps_done.connect(self._m3_snd_on_sweeps_done)
-        if self._m3_snd_trig:
-            trig.trigger_fired.connect(self._m3_snd_on_trigger)
         self._ensure_unpaused()
         self._m3_snd_lock_ui(True)
         # На скриншотах прогона должен быть только маркер 1: все

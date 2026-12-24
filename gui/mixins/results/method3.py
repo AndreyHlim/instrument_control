@@ -9,7 +9,6 @@ Fцентр ± tb_freq_sin с полушириной 2×RBW — создаютс
 
 import math
 
-import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import Qt
 
@@ -93,15 +92,6 @@ class Method3ResultsMixin:
         fs_hz = tb.value()   # спинбокс НЧ-генерации — в Гц
 
         center_hz = cf_hz
-        if self._m3_seq is not None:
-            entry = self._acc_entries()[1]
-            arr = entry.get('arr')
-            freqs = self._m3_seq.get('freqs')
-            if arr is not None and freqs is not None:
-                clean = self._m3_clean_levels(arr)
-                if np.isfinite(clean).any():
-                    center_hz = float(
-                        freqs[int(np.nanargmax(clean))])
         if center_hz is None or rbw_hz is None:
             for reg in self._m3_sin_regions:
                 reg.hide()
@@ -245,7 +235,7 @@ class Method3ResultsMixin:
         vb = self.results_plot.getPlotItem().getViewBox()
         if not vb.sceneBoundingRect().contains(ev.scenePos()):
             return   # клик мимо полотна (например, в полосу оси top)
-        t = getattr(self, '_m3_results', None)
+        t = self._m3_results
         if t is None or t.rowCount() == 0:
             return
         x = vb.mapSceneToView(ev.scenePos()).x()
@@ -304,7 +294,7 @@ class Method3ResultsMixin:
         if getattr(self, '_res_render_items', None) is None \
                 or self._NUM not in self._res_render_items:
             return
-        t = getattr(self, '_m3_results', None)
+        t = self._m3_results
         if t is None:
             return
         sel_line = self._res_render_items[self._NUM][2]
@@ -387,7 +377,7 @@ class Method3ResultsMixin:
         минимальный зазор до кривой ∆ — ровно 10 дБ
         """
         crit, curve, _sel_line, carr_curve = self._m3_res_items()
-        t = getattr(self, '_m3_results', None)
+        t = self._m3_results
         crit_val = float(self._mw('criterion').value())
 
         xs: list[float] = []

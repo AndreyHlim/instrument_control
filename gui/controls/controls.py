@@ -189,6 +189,9 @@ class CollapsibleSection(QWidget):
             if "style" in item:
                 widget.setStyleSheet(item["style"])
 
+        if widget is not None and item.get("enabled") is False:
+            widget.setEnabled(False)
+
         if widget is not None and key:
             widget.setObjectName(key)
             self.widgets[key] = widget

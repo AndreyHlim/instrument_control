@@ -32,7 +32,7 @@ class ResultsMixin:
 
     # Номер метода -> имя метода-рендера на окне
     RES_RENDERERS = {1: 'results_refresh_m1', 2: 'results_refresh_m2',
-                     3: 'results_refresh_m3'}
+                     3: 'results_refresh_m3', 4: 'results_refresh_m4'}
 
     def settings_results(self) -> None:
         """Обернуть widget_4 в секцию с графиком результатов."""
@@ -159,12 +159,13 @@ class ResultsMixin:
         lbl = getattr(self, '_m2_res_label', None)
         if lbl is not None:
             lbl.setVisible(False)
-        # Сценическая надпись рендера метода 3 — на контроллере
-        ctrl = getattr(self, '_m3', None)
-        lbl = getattr(ctrl, '_m3_res_label', None) \
-            if ctrl is not None else None
-        if lbl is not None:
-            lbl.setVisible(False)
+        # Сценические надписи рендеров методов 3/4 — на контроллерах
+        for ctrl_name in ('_m3', '_m4'):
+            ctrl = getattr(self, ctrl_name, None)
+            lbl = getattr(ctrl, '_m3_res_label', None) \
+                if ctrl is not None else None
+            if lbl is not None:
+                lbl.setVisible(False)
         self.waterfall_show_freq(None)   # линия несущей водопада — тоже
 
     # --- Хуки для методов измерений ---------------------------------------
