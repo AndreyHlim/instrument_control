@@ -170,6 +170,9 @@ class ResultsMixin:
         # Сценические надписи рендеров методов 3/4 — на контроллерах
         for ctrl_name in ('_m3', '_m4'):
             ctrl = getattr(self, ctrl_name, None)
+            if ctrl is not None:
+                for reg in getattr(ctrl, '_m3_sin_regions', []):
+                    reg.hide()
             lbl = getattr(ctrl, '_m3_res_label', None) \
                 if ctrl is not None else None
             if lbl is not None:
