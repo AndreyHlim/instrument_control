@@ -1586,6 +1586,11 @@ class Method3MeasMixin:
             incore = np.abs(sub - fc_sb) <= core_half
             if incore.any():
                 core, sub = lv[incore], sub[incore]
+            else:
+                # Ядро пусто (редкая сетка): ближайшая к центру полосы
+                # точка — тон стоит ровно на fc_sb (как в скане)
+                j = int(np.argmin(np.abs(sub - fc_sb)))
+                core, sub = lv[j:j + 1], sub[j:j + 1]
             core = core[np.isfinite(core)]
             if core.size == 0:
                 return None
