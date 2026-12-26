@@ -55,12 +55,24 @@ class Method3ResultsMixin:
         """Полосы «Линии»: два вертикальных зелёных прямоугольника вокруг
         Fцентр ± tb_freq_sin, полуширина 2 × RBW (по ТЗ).
 
+        Полосы принадлежат экрану СВОЕГО метода: показываются только
+        при активной секции этого метода; когда секция свёрнута под
+        замком идущего скана/прогона — полосы продолжают следовать
+        за пиком. Активен чужой метод — свои полосы прячутся: чекбокс
+        этой секции и tb_freq_sin могли остаться включёнными, их
+        сигналы не должны рисовать полосы поверх чужого экрана.
         CF берётся как центр видимого окна (кэш _current_x_min/max,
         совпадает с меткой CF), RBW — из кэша _rbw_hz (Гц). Нехватка
         данных (галочка снята, окно не приходило, RBW ещё не опрошен)
         — полосы скрыты. Полосы шире окна прибора обрезаются ViewBox
         молча — pyqtgraph делает это сам.
         """
+        active = getattr(self, '_active_method_num', None)
+        running = self._m3_seq is not None or self._m3_snd_seq is not None
+        if active != self._NUM and not (active is None and running):
+            for reg in self._m3_sin_regions:
+                reg.hide()
+            return
         if not self._msec().widgets['check_line_sin'].isChecked():
             for reg in self._m3_sin_regions:
                 reg.hide()
