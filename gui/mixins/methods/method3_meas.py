@@ -71,8 +71,9 @@ class Method3MeasMixin:
         прогон (когерентность на совпадающей частоте проходит).
         Методы без триггера переопределяют на безусловное False."""
         trig = getattr(self, '_trig', None)
+        check = getattr(self, 'check_acoustic_trig', None)
         self._m3_snd_trig = (trig is not None and trig.alive
-                             and self.check_acoustic_trig.isChecked())
+                             and check is not None and check.isChecked())
         if self._m3_snd_trig:
             ftrig = trig.freq_hz
             clash = [f'{f:g} Гц' for f in self._m3_sounds
@@ -1025,8 +1026,7 @@ class Method3MeasMixin:
     def _m3_snd_lock_ui(self, locked: bool) -> None:
         """Замок на время прогона: скан-контролы, список, таблица, кнопки.
 
-        Кнопка «Запуск» остаётся активной — она же «Стоп»: иконка
-        меняется play.png ↔ stop.png без надписей.
+        Кнопка «Запуск измерений» всегда активна — она же меняется на «Стоп».
         """
         self._m3_seq_lock_ui(locked)
         self._set_analyzer_controls_enabled(not locked)
