@@ -1005,7 +1005,6 @@ class Method3GuiMixin:
         t.setRowCount(0)
         self.waterfall_attach(self)     # очистить именно свою историю
         self.waterfall_clear_data()
-        self.waterfall_clear_data()
         self._results_refresh()
 
     # --- Взаимодействие с водопадом ----------------------------------------
