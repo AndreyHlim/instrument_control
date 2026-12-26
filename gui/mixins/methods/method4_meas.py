@@ -1192,6 +1192,11 @@ class Method4MeasMixin:
         включение звука, выдержка, первый пакет Трассы 1."""
         self._m3_snd_audio_freq(seq['tones'][0])
         self._m3_snd_audio_output(True)
+        if not self._singen_playing:
+            # Старт источника не удался — автомат дальше мерит тишину:
+            # останавливаем прогон (сообщение уже показал обработчик)
+            self._m3_snd_finish(done=False)
+            return
         QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
                           lambda s=seq: self._m3_snd_start_packet('on', s))
 
@@ -1432,12 +1437,12 @@ class Method4MeasMixin:
             seq['bf'] = None
         # Запись строки: Usn (максимум по всем точкам) и Un
         usn = seq.get('usn_max')
-        f_nom = seq['carriers'][seq['ci']]
-        row_idx = seq['si']
-        self._m3_carrier_data[f_nom][row_idx] = [
-            None if usn is None or usn != usn else round(usn, 2),
-            None if un != un else round(un, 2),
-        ]
+        # f_nom = seq['carriers'][seq['ci']]
+        # row_idx = seq['si']
+        # self._m3_carrier_data[f_nom][row_idx] = [
+        #     None if usn is None or usn != usn else round(usn, 2),
+        #     None if un != un else round(un, 2),
+        # ]
         self._m4_write_row_cells(usn, un)
         # Трасса 1 — Hold: кривая Usn снова на графике (для снимка)
         self._m3_snd_trace(1, TRACE_HOLD)
