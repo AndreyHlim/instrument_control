@@ -1001,6 +1001,19 @@ class Method3ScanMixin:
                     btn.setEnabled(not locked)
         self._set_markers_locked(locked)
 
+        # Кнопки списка носителей — под общий замок на время скана
+        # (и прогона: _m3_snd_lock_ui вызывает этот метод первым).
+        # Guard'ы save_freq/save_all уже смотрят _m3_seq/_m3_snd_seq —
+        # замок лишь убирает мёртво-активные кнопки с глаз
+        for btn in (getattr(self, '_m3_snd_btn_open', None),
+                    getattr(self, '_m3_snd_btn_save', None),
+                    getattr(self, '_m3_snd_btn_clear', None),
+                    getattr(self, '_m3_snd_btn_add', None),
+                    getattr(self, '_m3_snd_btn_save_freq', None),
+                    getattr(self, '_m3_snd_btn_save_all', None)):
+            if btn is not None:
+                btn.setEnabled(not locked)
+
     def _m3_clean_levels(self, levels) -> np.ndarray:
         """Уровни кадра: служебные значения прибора → NaN.
 

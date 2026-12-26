@@ -528,16 +528,19 @@ class Method3GuiMixin:
         btns2 = QHBoxLayout()
         btns2.setContentsMargins(0, 0, 0, 0)
         btns2.setSpacing(3)
-        for text, tip, slot in (
-            ('Сохранить частоту', 'Сохранить частоту выделенной строки',
+        for name, text, tip, slot in (
+            ('_m3_snd_btn_save_freq', 'Сохранить частоту',
+             'Сохранить частоту выделенной строки',
              self._m3_snd_save_freq_clicked),
-            ('Сохранить все', 'Сохранить частоты всех строк',
+            ('_m3_snd_btn_save_all', 'Сохранить все',
+             'Сохранить частоты всех строк',
              self._m3_snd_save_all_clicked),
         ):
             b = QPushButton(text)
             b.setStyleSheet(Style.H_20)
             b.setToolTip(tip)
             b.clicked.connect(slot)
+            setattr(self, name, b)
             btns2.addWidget(b)
         btns2.addStretch(1)
         rv.addLayout(btns2)
