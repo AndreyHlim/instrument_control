@@ -478,12 +478,13 @@ class PlotMixin:
             return
 
         # График
-        self._curve.setData(state.freqs, state.levels)
+        levels = self._clean_levels(state.levels)
+        self._curve.setData(state.freqs, levels)
         self._state_dbg2 = getattr(self, '_state_dbg2', 0) + 1
         # Кэш последнего полного кадра — для поиска пика маркерами
         if state.freqs:
             self._last_freqs = state.freqs
-            self._last_levels = state.levels
+            self._last_levels = levels
             x_min = state.freqs[0]
             x_max = state.freqs[-1]
 
@@ -526,12 +527,12 @@ class PlotMixin:
                 and self._current_range is not None
             ):
                 self.add_waterfall_frame(
-                    state.levels,
+                    levels,
                     vmin=self._current_reflevel - self._current_range,
                     vmax=self._current_reflevel,
                 )
             else:
-                self.add_waterfall_frame(state.levels)
+                self.add_waterfall_frame(levels)
 
         # --- Храним последние значения reflevel и range ---
         if state.reflevel is not None:

@@ -749,7 +749,8 @@ class Method1Mixin:
         freqs, levels = self._trace_data_for_peak(entry['trace_idx'])
         amp = self._amp_at_freq(entry['freq'], levels, freqs)
         self._m1_try_add(
-            entry['freq'], '' if amp is None else self._m1_fmt_amp(amp))
+            entry['freq'],
+            '' if amp is None or amp != amp else self._m1_fmt_amp(amp))
 
     def _m1_add_delta_clicked(self) -> None:
         """+∆Fмрк: среднее частот М1/М2; кнопка активна лишь при обоих."""
@@ -1309,7 +1310,8 @@ class Method1Mixin:
             row = seq['rows'][seq['idx']]
             it = self._m1_table.item(row, seq['col'])
             if it is not None:
-                it.setText('' if amp is None else self._m1_fmt_amp(amp))
+                it.setText('' if amp is None or amp != amp
+                           else self._m1_fmt_amp(amp))
             self._results_refresh()
             self._m1_save_screenshot()
             seq['idx'] += 1

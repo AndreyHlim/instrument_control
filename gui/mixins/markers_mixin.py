@@ -14,6 +14,8 @@ from gui.styles import (MARKER_LABEL_FONT_SIZE, MARKER_LABEL_H,
                         MARKER_LEGEND_OFF_Y, MARKER_LINE_WIDTH,
                         PLOT_LABEL_FONT_FAMILY, Style)
 
+_TRACE_LIMIT = 1e20   # уровни выше — служебный мусор прибора ('9.91E37')
+
 
 class MarkerLabelItem(QGraphicsObject):
     """Ярлычок маркера: перевёрнутый пятиугольник-«домик» с текстом.
@@ -417,6 +419,7 @@ class MarkersMixin:
         freqs = getattr(self, '_last_freqs', None)
         if trace_idx == 1:
             levels = getattr(self, '_last_levels', None)
+            levels = self._clean_levels(levels)
         else:
             acc = getattr(self, '_acc_traces', None)
             entry = acc.get(trace_idx - 1) if acc else None
@@ -429,6 +432,17 @@ class MarkersMixin:
         if freqs is None or levels is None or len(freqs) != len(levels):
             return None, None
         return freqs, levels
+
+    @staticmethod
+    def _clean_levels(levels):
+        """Уровни кадра: служебные значения прибора → NaN.
+
+        Единая точка для всех потребителей _trace_data_for_peak
+        (таблица метода 1, маркеры, чтение Hold-трасс m3/m4).
+        """
+        arr = np.asarray(levels, dtype=float)
+        return np.where(np.isfinite(arr) & (np.abs(arr) < _TRACE_LIMIT),
+                        arr, np.nan)
 
     def _trace_data_visible(self, trace_idx: int):
         """(freqs, levels) источника пика, срезанные видимой областью X.
