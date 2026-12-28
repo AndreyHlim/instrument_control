@@ -186,6 +186,17 @@ class ResultsMixin:
         if getattr(self, 'sec_results', None) is not None:
             self.sec_results._toggle(True)
 
+    def _measurement_running(self) -> bool:
+        """Идёт ли любой автомат измерений (любого метода).
+
+        Имена seq-полей всех методов в одном месте: новый метод
+        добавляет свой атрибут сюда — старты остальных защищаются
+        автоматически. _m2_seq — уточнить фактическое имя по method2.
+        """
+        return any(getattr(self, attr, None) is not None
+                   for attr in ('_m1_seq', '_m2_seq', '_m3_seq',
+                                '_m3_snd_seq'))
+
     # --- Общие хелперы шкалы -----------------------------------------------
 
     @staticmethod

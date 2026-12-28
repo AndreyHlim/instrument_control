@@ -1037,6 +1037,11 @@ class Method1Mixin:
         cfg = self._M1_SEQ_CFG[kind]
         if getattr(self, '_m1_seq', None) is not None:
             return
+        if self._measurement_running():
+            QMessageBox.information(
+                self, _M1_TITLE,
+                'Идёт измерение другого метода — дождитесь окончания.')
+            return
         if self._m1_table.rowCount() == 0:
             QMessageBox.information(self, _M1_TITLE,
                                     'Таблица пуста — измерять нечего.')

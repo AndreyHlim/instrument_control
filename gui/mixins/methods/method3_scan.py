@@ -111,6 +111,11 @@ class Method3ScanMixin:
         """
         if self._m3_seq is not None:
             return
+        if self.win._measurement_running():
+            QMessageBox.information(
+                self.win, self._mtitle(),
+                'Идёт измерение другого метода — дождитесь окончания.')
+            return
         if self._trace_worker is None:
             QMessageBox.information(
                 self.win, self._mtitle(), 'Анализатор не подключён.')

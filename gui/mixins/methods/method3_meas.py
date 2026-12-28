@@ -792,6 +792,11 @@ class Method3MeasMixin:
             QMessageBox.information(self.win, self._mtitle(),
                                     'Идёт сканирование — дождитесь окончания.')
             return
+        if self.win._measurement_running():
+            QMessageBox.information(self.win, self._mtitle(),
+                                    'Идёт измерение другого метода — '
+                                    'дождитесь окончания.')
+            return
         if not self._m3_carriers:
             QMessageBox.information(self.win, self._mtitle(),
                                     'Список частот пуст.')
