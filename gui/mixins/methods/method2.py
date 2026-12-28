@@ -620,6 +620,19 @@ class Method2Mixin:
                     + ', '.join(f'{f:.0f}' for f in bad[:5])
                     + ('…' if len(bad) > 5 else '') + '.')
                 return
+
+        # нужные для измерений строки
+        sel_only = w['m2_sel_only'].isChecked()
+        if sel_only:
+            rows = sorted({i.row() for i in self._m2_table.selectedIndexes()})
+            if not rows:
+                QMessageBox.information(
+                    self, _M2_TITLE,
+                    'Галочка «Select» стоит, но строки не выделены.')
+                return
+        else:
+            rows = list(range(self._m2_table.rowCount()))
+
         if not self._m2_confirm(kind, rbw_hz, acc_text):
             return
 
@@ -635,18 +648,6 @@ class Method2Mixin:
         # Секция генератора НЧ — раскрыть: пользователь должен видеть
         # нажатую кнопку выхода (звук пошёл) с самого начала прогона
         self.sec_singen._toggle(True)
-
-        # нужные для измерений строки
-        sel_only = w['m2_sel_only'].isChecked()
-        if sel_only:
-            rows = sorted({i.row() for i in self._m2_table.selectedIndexes()})
-            if not rows:
-                QMessageBox.information(
-                    self, _M2_TITLE,
-                    'Галочка «Select» стоит, но строки не выделены.')
-                return
-        else:
-            rows = list(range(self._m2_table.rowCount()))
 
         self._m2_seq = {
             'kind': kind, 'col': cfg['col'], 'trace': cfg['trace'],
@@ -937,7 +938,7 @@ class Method2Mixin:
             amp = self._amp_at_freq(seq['freq_hz'], levels, freqs)
             row = seq['rows'][seq['idx']]
             self._m2_data[(seq['mode'], seq['pos'])][row][seq['col'] - 1] = (
-                '' if amp is None else self._m1_fmt_amp(amp))
+                '' if amp is None or amp != amp else self._m1_fmt_amp(amp))
             self._m2_refresh_table()
             self._m2_save_screenshot()
             seq['idx'] += 1
