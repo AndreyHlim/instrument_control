@@ -5,7 +5,7 @@ import pyqtgraph as pg
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPainter,
                          QPainterPath, QPen)
-from PyQt6.QtWidgets import QGraphicsObject
+from PyQt6.QtWidgets import QGraphicsObject, QMessageBox
 
 from constants import MARKER_TRACES, TRACE_OFF, TRACE_ON
 from gui.styles import (MARKER_LABEL_FONT_SIZE, MARKER_LABEL_H,
@@ -112,6 +112,10 @@ class MarkersMixin:
     # Место появления по умолчанию: М1 между 3-й и 4-й линией сетки,
     # М2 — между 6-й и 7-й (сетка: 10 делений)
     DEF_FRAC = {1: 0.35, 2: 0.65}
+    # Режим «Мощность в канале»: маркер 1 закреплён в центре экрана,
+    # обзор не уже 1.2 ширины канала
+    CHPOWER_DEFAULT_W = 10e6      # ширина канала по умолчанию, Гц
+    CHPOWER_SPAN_MARGIN = 1.2     # минимальный обзор: 1.2·W
 
     def settings_markers(self) -> None:
         """Присвоить ссылки на виджеты sec_mrk и подключить сигналы.
@@ -132,6 +136,8 @@ class MarkersMixin:
         self.but_mrk_span_delta = w['but_mrk_span_delta']
         self.but_mrk_delta_center = w['but_mrk_delta_center']
         self.but_mrk_all_off = w['but_mrk_all_off']
+        self.but_mrk_chpower = w['but_mrk_chpower']
+        self.tb_mrk_chpower_w = w['tb_mrk_chpower_w']
 
         self._marker_btns = {1: self.but_mrk_1, 2: self.but_mrk_2}
         self._marker_entries: dict[int, dict] = {}
@@ -173,6 +179,28 @@ class MarkersMixin:
         ]
         self._set_marker_ctrls_enabled(False)
 
+        # Режим «Мощность в канале»: маркер 1 закреплён в центре экрана,
+        # область канала выделена на полотне, контуры заблокированы.
+        # Отдельный флаг, не _markers_locked: замок измерений глушит
+        # всю секцию, а здесь должны остаться живыми кнопка М1 и
+        # All off — это пути выхода из режима
+        self._chpower_mode = False
+        self._chpower_region = None
+        self._chpower_prev_hold = False
+        # Блокируемое подмножество (п. 4 ТЗ) + комбобокс трассы:
+        # легенда режима показывает все видимые трассы, выбор теряет смысл
+        self._chpower_locked_ctrls = [
+            self.but_mrk_2, self.but_mrk_peak, self.but_mrk_next_peak,
+            self.chk_mrk_hold, self.chk_mrk_autopeak, self.but_mrk_to_center,
+            self.but_mrk_delta_center, self.but_mrk_span_delta,
+            self.combo_mrk_trace,
+        ]
+        self.but_mrk_chpower.clicked.connect(self._on_chpower_toggled)
+        self.tb_mrk_chpower_w.freq_accepted.connect(
+            self._on_chpower_width_changed)
+        self.tb_mrk_chpower_w.setText(
+            self._format_freq(self.CHPOWER_DEFAULT_W))
+
         # Легенда маркеров: две колонки — два TextItem. Один текстовый
         # элемент с HTML-таблицей не годится: QTextDocument распределяет
         # ширину таблицы по содержимому колонок, и при смене частоты
@@ -207,6 +235,11 @@ class MarkersMixin:
             num: номер маркера (1 или 2).
             checked: новое состояние кнопки.
         """
+        # Режим «Мощность в канале»: отжатие М1 — это и выход из режима
+        if self._chpower_mode and num == 1 and not checked:
+            self._exit_chpower_mode()
+            # дальше обычная логика: линия скрывается, активность гаснет
+
         entry = self._marker_entries[num]
         other = 2 if num == 1 else 1
         if checked:
@@ -336,6 +369,10 @@ class MarkersMixin:
                     changed = True
             self._place_marker_line(num)
 
+        if self._chpower_mode:
+            self._update_chpower_region()
+            self._update_markers_legend()
+
         if changed:
             self._update_markers_legend()
 
@@ -352,7 +389,7 @@ class MarkersMixin:
 
     # --- Перетаскивание ярлычка ------------------------------------------
     def _on_label_drag_start(self, num: int) -> None:
-        if self._markers_locked:
+        if self._markers_locked or self._chpower_mode:
             return
         # Активировать маркер ярлычка: кнопки синхронизируем программно
         # (clicked молчит), активность — хелпером
@@ -364,7 +401,7 @@ class MarkersMixin:
         self._disable_autopeak(num)
 
     def _on_label_drag_move(self, num: int, x: float) -> None:
-        if self._markers_locked:
+        if self._markers_locked or self._chpower_mode:
             return
         x_min, x_max = self._current_x_min, self._current_x_max
         if x_min is None or x_max <= x_min:
@@ -579,6 +616,9 @@ class MarkersMixin:
             self._send_cmd(f'set_freq_stop:{hi:.0f}')
 
     def _on_all_off(self) -> None:
+        if self._chpower_mode:
+            self._exit_chpower_mode()
+
         for num in (1, 2):
             entry = self._marker_entries[num]
             if entry['line'] is not None:
@@ -704,6 +744,9 @@ class MarkersMixin:
         name_it = getattr(self, '_markers_legend_name', None)
         if name_it is None:
             return
+        if getattr(self, '_chpower_mode', False):
+            self._update_chpower_legend()
+            return
         val_it = self._markers_legend_val
         visible = [num for num in (1, 2)
                    if self._marker_entries[num]['line'] is not None
@@ -822,3 +865,275 @@ class MarkersMixin:
         self.but_mrk_all_off.setEnabled(not locked)
         self._set_marker_ctrls_enabled(
             not locked and self._marker_active is not None)
+
+    # --- Режим «Мощность в канале» ----------------------------------------
+    def _chpower_width_hz(self) -> float:
+        """Ширина канала из поля, Гц; пустое/нечисловое — дефолт 10 МГц.
+
+        Поле — FreqLineEdit: commit по Enter/клавише-суффиксу, поэтому
+        в момент чтения текст всегда валиден или пуст.
+        """
+        width = self._freq_text_to_hz(self.tb_mrk_chpower_w)
+        if width is None or width <= 0:
+            width = self.CHPOWER_DEFAULT_W
+            self.tb_mrk_chpower_w.setText(self._format_freq(width))
+        return width
+
+    def _chpower_confirm_text(self, width: float,
+                              new_span: float | None) -> str:
+        """Текст подтверждения входа в режим."""
+        lines = [
+            'Режим «Мощность в канале»:',
+            '• маркер 1 будет закреплён в центре экрана (hold),',
+            '• второй маркер будет выключен,',
+        ]
+        if new_span is not None:
+            lines.append(
+                f'• обзор будет расширен до {self._format_freq(new_span)} '
+                '(минимум 1.2 ширины канала),')
+        lines += [
+            f'• полоса канала шириной {self._format_freq(width)} '
+            'будет выделена на графике,',
+            '• управление маркерами будет заблокировано.',
+            '',
+            'Выход — повторное нажатие кнопки или «All off».',
+            'Продолжить?',
+        ]
+        return '\n'.join(lines)
+
+    def _on_chpower_toggled(self, checked: bool) -> None:
+        """Клик по кнопке «Мощность в канале».
+
+        True — запрос входа (с подтверждением), False — выход.
+        Программные setChecked сигнал clicked не эмитят, поэтому откат
+        при отказе и выход через All off проходят без рекурсии.
+        """
+        if checked:
+            self._enter_chpower_mode()
+        else:
+            self._exit_chpower_mode()
+
+    def _enter_chpower_mode(self) -> None:
+        """Вход в режим (после подтверждения оператора).
+
+        Порядок: ширина → подтверждение → маркер 2 гасится → маркер 1
+        в центр (центральная частота прибора, если был выключен; центр
+        видимой области, если уже включён) → hold → проверка обзора
+        (≤1.2·W → set_span) → область на полотне → блокировка → легенда.
+        """
+        width = self._chpower_width_hz()
+
+        span = self._freq_text_to_hz(self.label_span)
+        new_span = None
+        if span is None or span < self.CHPOWER_SPAN_MARGIN * width:
+            new_span = self.CHPOWER_SPAN_MARGIN * width
+
+        msg = self._chpower_confirm_text(width, new_span)
+        btn = QMessageBox.question(
+            self, 'Мощность в канале', msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if btn != QMessageBox.StandardButton.Yes:
+            self.but_mrk_chpower.setChecked(False)
+            return
+
+        entry = self._marker_entries[1]
+        was_on = (entry['line'] is not None
+                  and entry['line'].isVisible())
+
+        # Маркер 2 гасится безусловно (правило 1 режима)
+        other = self._marker_entries[2]
+        if other['line'] is not None:
+            other['line'].setVisible(False)
+            other['label'].setVisible(False)
+        self._marker_btns[2].setChecked(False)
+
+        if was_on:
+            vb = self.plotWidget.getPlotItem().getViewBox()
+            (x_min, x_max), _ = vb.viewRange()
+            entry['freq'] = (x_min + x_max) / 2.0
+        else:
+            center = self._freq_text_to_hz(self.label_center)
+            if center is None:
+                self.but_mrk_chpower.setChecked(False)
+                QMessageBox.warning(
+                    self, 'Мощность в канале',
+                    'Не определена центральная частота — задайте Center '
+                    'или подключите прибор.')
+                return
+            entry['freq'] = center
+            if entry['line'] is None:
+                self._create_marker_item(1)
+            entry['line'].setVisible(True)
+            entry['label'].setVisible(True)
+
+        # Активность маркера 1: кнопка и контролы синхронизируются
+        if self._marker_active != 1:
+            self._marker_btns[1].setChecked(True)
+            self._activate_marker(1)
+
+        entry['frac'] = 0.5
+        self._chpower_prev_hold = entry['hold']
+        entry['hold'] = True
+        # Auto Peak в режиме не должен двигать маркер: гасится и на
+        # выходе НЕ восстанавливается — возврат «сюрпризом» после выхода
+        # двигал бы маркер с центра экрана
+        self._disable_autopeak(1)
+
+        if new_span is not None:
+            self._send_cmd(f'set_span:{new_span:.0f}')
+
+        self._chpower_mode = True
+        region = pg.LinearRegionItem(
+            values=[entry['freq'] - width / 2, entry['freq'] + width / 2],
+            orientation='vertical', movable=False, span=(0, 1),
+            brush=Style.chpower_region_brush(),
+            hoverBrush=Style.chpower_region_brush(),
+            pen=Style.chpower_region_pen(),
+            hoverPen=Style.chpower_region_pen())
+        region.setZValue(-1)   # под трассами, сеткой и ярлычками
+        self.plotWidget.addItem(region)
+        self._chpower_region = region
+
+        for wdg in self._chpower_locked_ctrls:
+            wdg.setEnabled(False)
+
+        self._update_chpower_region()
+        self._update_markers_legend()
+
+    def _exit_chpower_mode(self) -> None:
+        """Выход из режима: отжать кнопку, восстановить hold маркера 1,
+        разблокировать контролы, снять область, вернуть обычную легенду.
+
+        Обзор и маркер 2 не восстанавливаются: прибор уже перенастроен,
+        а «молчаливый» возврат настроек прячет от оператора факт
+        перестройки; маркер 2 остаётся выключенным.
+        """
+        self.but_mrk_chpower.setChecked(False)   # программно: clicked молчит
+        if not self._chpower_mode:
+            return
+        self._chpower_mode = False
+        if self._chpower_region is not None:
+            self.plotWidget.removeItem(self._chpower_region)
+            self._chpower_region = None
+        entry = self._marker_entries[1]
+        entry['hold'] = self._chpower_prev_hold
+        if self._marker_active == 1:
+            self.chk_mrk_hold.blockSignals(True)
+            self.chk_mrk_hold.setChecked(entry['hold'])
+            self.chk_mrk_hold.blockSignals(False)
+        for wdg in self._chpower_locked_ctrls:
+            wdg.setEnabled(True)
+        self._update_markers_legend()
+
+    def _update_chpower_region(self) -> None:
+        """Сдвинуть границы области канала под маркер 1 и ширину поля.
+
+        Вызывается из входа в режим, _markers_view_changed (маркер на
+        hold едет за центром видимой области — область за ним) и правки
+        ширины.
+        """
+        if not self._chpower_mode or self._chpower_region is None:
+            return
+        freq = self._marker_entries[1]['freq']
+        if freq is None:
+            return
+        width = self._chpower_width_hz()
+        self._chpower_region.setRegion((freq - width / 2,
+                                        freq + width / 2))
+
+    def _on_chpower_width_changed(self, hz: float | None) -> None:
+        """Коммит ширины канала (freq_accepted поля).
+
+        В режиме — проверка обзора (сузили канал так, что обзор стал
+        уже 1.2·W → set_span прибору) и пересчёт области: иначе оператор
+        получил бы невалидное измерение без предупреждения. Вне режима —
+        только приведение текста поля к формату.
+        """
+        if hz is None or hz <= 0:
+            self.tb_mrk_chpower_w.setText(
+                self._format_freq(self._chpower_width_hz()))
+            return
+        self.tb_mrk_chpower_w.setText(self._format_freq(hz))
+        if not self._chpower_mode:
+            return
+        span = self._freq_text_to_hz(self.label_span)
+        if span is not None and span < self.CHPOWER_SPAN_MARGIN * hz:
+            self._send_cmd(f'set_span:{self.CHPOWER_SPAN_MARGIN * hz:.0f}')
+        self._update_chpower_region()
+        self._update_markers_legend()
+
+    def _update_chpower_legend(self) -> None:
+        """Легенда режима «Мощность в канале».
+
+        Вместо амплитуд в точке маркера — мощность в канале по каждой
+        видимой трассе: основная (при включённой видимости), Трасса 1/2
+        (при режиме On). Трасса маркера из комбобокса в режиме
+        игнорируется — он заблокирован, показываются все видимые.
+        Размерность фиксированная «дБм»: канал — интеграл мощности,
+        конверсия в единицы амплитуды окна на этом шаге не делается.
+        """
+        name_it = getattr(self, '_markers_legend_name', None)
+        if name_it is None:
+            return
+        val_it = self._markers_legend_val
+        entry = self._marker_entries[1]
+        freq = entry['freq']
+        if entry['line'] is None or not entry['line'].isVisible() \
+                or freq is None:
+            name_it.setVisible(False)
+            val_it.setVisible(False)
+            self._notify_markers_hook()
+            return
+        width = self._chpower_width_hz()
+
+        rows = []   # (цвет трассы, мощность в канале, дБм)
+        if getattr(self, '_main_visible', True):
+            freqs = getattr(self, '_last_freqs', None)
+            levels = self._clean_levels(getattr(self, '_last_levels', None))
+            if freqs is not None and levels is not None \
+                    and len(levels) == len(freqs):
+                p = self._channel_power_dbm(levels, freqs, freq, width)
+                if p is not None:
+                    rows.append((Style.MAIN_TRACE_COLOR, p))
+        for idx in (0, 1):
+            on, color, arr, fr = self._acc_trace_info(idx)
+            if not on or arr is None:
+                continue
+            if fr is None:
+                fr = getattr(self, '_last_freqs', None)
+            if fr is None or len(arr) != len(fr):
+                continue
+            p = self._channel_power_dbm(self._clean_levels(arr), fr,
+                                        freq, width)
+            if p is not None:
+                rows.append((color, p))
+
+        lines_name = ['<span style="color:'
+                      f'{Style.MARKER_COLOR_1};">Мrk_1:</span>']
+        lines_val = [f'<span style="color:{Style.MARKER_COLOR_1};">'
+                     f'{self._format_freq(freq)}</span>']
+        for color, p in rows:
+            lines_name.append('')
+            lines_val.append(self._legend_value_html_text(
+                f'{p:.1f} дБм', color))
+
+        name_it.textItem.setHtml('<br>'.join(lines_name))
+        val_it.textItem.setHtml('<br>'.join(lines_val))
+        fm = QFontMetricsF(name_it.textItem.font())
+        self._legend_name_w = fm.horizontalAdvance('Мrk_1:')
+        name_it.setVisible(True)
+        val_it.setVisible(True)
+        self._place_markers_legend()
+        self._notify_markers_hook()
+
+    def _channel_power_dbm(self, levels, freqs, center_hz: float,
+                           width_hz: float) -> float | None:
+        """Мощность в канале шириной width_hz по трассе — ЗАГЛУШКА.
+
+        Этап 1 реализации: возвращает 0.0 дБм, контракт вызова уже
+        финальный (levels/freqs трассы, центр канала, ширина). Позже
+        здесь встанет интеграл линейных мощностей бинов канала
+        (10·lg(mean(10**(lv/10)) · Δf / W)); детекторы трасс на этом
+        этапе не учитываются — отвечает оператор.
+        """
+        return 0.0

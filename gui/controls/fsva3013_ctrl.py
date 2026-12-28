@@ -452,6 +452,13 @@ SECTION_MRK = [
                 {'type': 'button', 'key': 'but_mrk_all_off',
                  'text': 'All off', 'style': Style.H_20},
             ],
+            [
+                {'type': 'button', 'key': 'but_mrk_chpower',
+                 'text': 'Мощность в канале', 'checkable': True,
+                 'style': Style.H_20_CHECK, 'span': 2},
+                {'type': 'freq_edit', 'key': 'tb_mrk_chpower_w',
+                 'text': '', 'span': 2, 'style': Style.LBL_BORDER},
+            ],
         ],
     },
 ]

@@ -66,7 +66,7 @@ import time
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QApplication, QComboBox, QLabel, QListWidget,
                              QMessageBox, QPushButton, QTableWidget, QWidget)
 

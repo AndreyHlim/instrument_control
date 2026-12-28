@@ -41,6 +41,7 @@ _COLORS_LIGHT = {
     'marker_1': '#b83dc4',          # маркер М1
     'marker_2': '#00a0a0',          # маркер М2
     'marker_label_text': '#ffffff',  # текст ярлычка маркера
+    'chpower_region': '#9ed2ff',    # область при маркере, измеряющем мощность
     'wf_marker': "#ff5100",    # линия на водопаде
     # --- таблица результатов ---
     'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
@@ -76,6 +77,7 @@ _COLORS_DARK = {
     'marker_1': '#d95fd9',          # фиолетовый чуть светлее
     'marker_2': '#2fc4c4',          # бирюзовый чуть светлее
     'marker_label_text': '#ffffff',  # ярлык с цветной заливкой — белый ок
+    'chpower_region': '#2f5d8a',    # область при маркере, измеряющем мощность
     'wf_marker': _COLORS_LIGHT['wf_marker'],
     # --- таблица результатов ---
     'm1_row_highlight': '#4a4426',  # тёмная горчица вместо светлой #fff9c4
@@ -104,6 +106,7 @@ CTRL_PRESSED_BG = C['ctrl_pressed_bg']      # фон нажатых кнопок
 SELECT_COLOR_BG = C['select_bg']            # выделение текста/элементов
 CTRL_ALERT_COLOR = C['plot_errors']         # сигнал (дефолтная рабочая папка)
 SOUND_ON_BG = C['sound_on_bg']              # кнопка Вкл генератора: включено
+CHPOWER_REGION_COLOR = C['chpower_region']  # область "мощность в канале"
 
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 
@@ -767,3 +770,22 @@ class Style(StrEnum):
         f"background: {WINDOW_BG};"
         "}"
     )
+
+    def chpower_region_brush():
+        """Кисть области «Мощность в канале»: полупрозрачная, тема-aware.
+
+        Альфа 0.3 — трасса под заливкой остаётся различимой; цвет берётся
+        из палитры текущей темы (светлая — светло-голубой, тёмная —
+        приглушённый синий).
+        """
+        from PyQt6.QtGui import QBrush, QColor
+        c = QColor(CHPOWER_REGION_COLOR)
+        c.setAlphaF(0.3)
+        return QBrush(c)
+
+    def chpower_region_pen():
+        """Границы области канала: тот же цвет без альфы, тонкая линия."""
+        import pyqtgraph as pg
+        from PyQt6.QtCore import Qt
+        return pg.mkPen(color=CHPOWER_REGION_COLOR, width=1,
+                        style=Qt.PenStyle.SolidLine)
