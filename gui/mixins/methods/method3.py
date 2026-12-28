@@ -303,6 +303,9 @@ class Method3GuiMixin:
         с открытием редактора (возвращает False); «Удалить строку» —
         строка удаляется (возвращает True). Все строки полные — True.
         """
+        if self._m3_seq is not None or self._m3_snd_seq is not None:
+            return True
+
         if self._m3_check_busy:
             return True   # проверка уже идёт — вложенный вызов не мешает
         t = self._m3_ranges
@@ -757,6 +760,9 @@ class Method3GuiMixin:
         (для первой строки — пусто); курсор сразу в «Конец, МГц»
         новой строки.
         """
+        if self._m3_seq is not None:
+            return   # во время скана диапазоны не правятся
+
         t = self._m3_ranges
         r = t.rowCount()
         self._m3_suppress = True
@@ -782,6 +788,9 @@ class Method3GuiMixin:
 
     def _m3_delete_ranges(self) -> None:
         """Delete в таблице диапазонов: удалить выделенные строки."""
+        if self._m3_seq is not None:
+            return
+
         t = self._m3_ranges
         rows = sorted({i.row() for i in t.selectedIndexes()}, reverse=True)
         if not rows:

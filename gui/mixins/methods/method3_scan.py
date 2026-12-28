@@ -16,7 +16,7 @@ On на время пакета; после скана остаётся в Hold 
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QMessageBox, QTableWidgetItem
+from PyQt6.QtWidgets import QMessageBox, QTableWidgetItem, QAbstractItemView
 
 from constants import ADD_TRACE_MODE, TRACE_HOLD, TRACE_ON
 from gui.mixins.methods.method3 import _CENTER
@@ -980,6 +980,17 @@ class Method3ScanMixin:
                       getattr(self, 'trc_1_acc', None)):
             if combo is not None:
                 combo.setEnabled(not locked)
+
+        # Таблица диапазонов: редактирование — под замок на время скана.
+        # Таблица остаётся видимой и прокручиваемой, ячейки — не правятся
+        if locked:
+            self._m3_ranges_edit_saved = self._m3_ranges.editTriggers()
+            self._m3_ranges.setEditTriggers(
+                QAbstractItemView.EditTrigger.NoEditTriggers)
+        else:
+            self._m3_ranges.setEditTriggers(
+                getattr(self, '_m3_ranges_edit_saved',
+                        QAbstractItemView.EditTrigger.DoubleClicked))
 
         # Поле частоты генератора под замком: пользовательский ввод
         # посреди скана увёл бы генератор с сетки. Программные вызовы
