@@ -181,22 +181,26 @@ class AccTracesMixin:
         """
         if not state.levels:
             return
-        levels = np.asarray(state.levels, dtype=np.float64)
+        raw = np.asarray(state.levels, dtype=np.float64)
 
+        vmin = vmax = None
         if self._current_reflevel is not None \
                 and self._current_range is not None:
             vmin = self._current_reflevel - self._current_range
             vmax = self._current_reflevel
-        else:
-            vmin = vmax = None
 
         if vmin is not None:
             eps = 1e-6
-            lo_limit = vmin - self.ACC_MARGIN_DB
-            hi_limit = vmax + self.ACC_MARGIN_DB
-            if (levels.min() < lo_limit - eps) \
-                    or (levels.max() > hi_limit + eps):
+            # Артефакт-детект на СЫРЫХ уровнях: 9.9E37 превышает шкалу
+            # и виден как выход за границы; после чистки он стал бы NaN
+            # и проверку прошёл бы молча
+            if (raw.min() < vmin - self.ACC_MARGIN_DB - eps) \
+                    or (raw.max() > vmax + self.ACC_MARGIN_DB + eps):
                 return   # кадр-артефакт — не копим, кривую не трогаем
+
+        levels = self._clean_levels(raw)
+        if not np.isfinite(levels).any():
+            return   # в кадре одни служебные значения — копить нечего
 
         for num, entry in self._acc_entries().items():
             mode = self._acc_mode(num)
@@ -222,12 +226,18 @@ class AccTracesMixin:
                     entry['arr'] = levels.copy()
                     entry['count'] = 1
                 elif acc_kind == 'max':
-                    np.maximum(entry['arr'], levels, out=entry['arr'])
+                    # fmax/fmin трактуют NaN как «нет данных»: бин
+                    # сохраняет прежнее значение — семантика той же
+                    # чистки, что в _m3_clean_levels
+                    np.fmax(entry['arr'], levels, out=entry['arr'])
                 elif acc_kind == 'min':
-                    np.minimum(entry['arr'], levels, out=entry['arr'])
+                    np.fmin(entry['arr'], levels, out=entry['arr'])
                 elif acc_kind == 'aver':
-                    entry['count'] += 1
-                    entry['arr'] += (levels - entry['arr']) / entry['count']
+                    mask = np.isfinite(levels)
+                    if mask.any():
+                        entry['count'] += 1
+                        a = entry['arr']
+                        a[mask] += (levels[mask] - a[mask]) / entry['count']
                 else:
                     # Неизвестный вид — кадр не копим: молчаливый else
                     # раньше ловил сюда всё подряд и маскировался
@@ -339,7 +349,7 @@ class AccTracesMixin:
         """
         entry = self._acc_entries()[num]
         entry['freqs'] = list(freqs)
-        entry['arr'] = np.asarray(arr, dtype=np.float64)
+        entry['arr'] = self._clean_levels(np.asarray(arr, dtype=np.float64))
         entry['count'] = 0
         if entry['curve'] is None:
             entry['curve'] = self.plotWidget.plot(
