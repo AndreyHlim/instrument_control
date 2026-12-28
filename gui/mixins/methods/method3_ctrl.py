@@ -10,6 +10,7 @@ class Method3Ctrl(Method3GuiMixin, Method3MeasMixin,
     def __init__(self, win):
         self.win = win
         self.sec_method_3 = win.sec_method_3
+        self._m3_snd_seq = None   # замок прогона: до первого присваивания
         self._mcfg_init()
 
     def __getattr__(self, name):
