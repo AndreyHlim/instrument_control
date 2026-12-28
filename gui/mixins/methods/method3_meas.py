@@ -1406,6 +1406,12 @@ class Method3MeasMixin:
             self._m3_snd_start_packet('on', seq)
             return
         self._m3_snd_audio_output(True)   # шаг 11 протокола
+        if not self._singen_playing:
+            # Сбой старта звука: пакет «вкл» измерил бы шум — данные
+            # были бы недостоверны. Прерываем прогон (warning уже
+            # показал on_singen_output_changed)
+            self._m3_snd_finish(done=False)
+            return
         QTimer.singleShot(_M3_SND_AUD_ON_WAIT_MS,
                           lambda s=seq: self._m3_snd_start_packet('on', s))
 
