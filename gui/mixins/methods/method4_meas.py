@@ -906,7 +906,6 @@ class Method4MeasMixin:
             'rows': sel_rows,
             'ci': 0, 'si': 0,
             'phase': 'ping_wait',
-            'bf': None,
             'stamp': time.monotonic(),
             'rbw_hz': rbw_hz,
             'single': False,
@@ -1281,7 +1280,7 @@ class Method4MeasMixin:
         if seq.get('fresh', 0) <= 0:
             return
         if not getattr(state, 'swept', False):
-            return   # опросный кадр: штампуем, но фазам не отдаём
+            return
         seq['fresh'] -= 1
         seq['stamp'] = time.monotonic()   # живой кадр — не затишье
         if seq['phase'] == 'ping':
@@ -1397,8 +1396,7 @@ class Method4MeasMixin:
                                   or v > seq['usn_max']):
                 seq['usn_max'] = v
                 seq['f_at_max'] = f
-        else:
-            seq['bf'] = None
+
         seq['ti'] += 1
         if seq['ti'] < len(seq['tones']):
             # Следующая точка: звук НЕ выключается, спан и несущая
@@ -1434,20 +1432,13 @@ class Method4MeasMixin:
                 and f_max is not None:
             bf = np.asarray(freqs, dtype=float)
             lv = np.asarray(levels, dtype=float)
-            seq['bf'] = bf
             i = int(np.nanargmin(np.abs(bf - f_max)))
             if lv[i] == lv[i]:   # не NaN
                 un = float(lv[i])
-        else:
-            seq['bf'] = None
+
         # Запись строки: Usn (максимум по всем точкам) и Un
         usn = seq.get('usn_max')
-        # f_nom = seq['carriers'][seq['ci']]
-        # row_idx = seq['si']
-        # self._m3_carrier_data[f_nom][row_idx] = [
-        #     None if usn is None or usn != usn else round(usn, 2),
-        #     None if un != un else round(un, 2),
-        # ]
+
         self._m4_write_row_cells(usn, un)
         # Трасса 1 — Hold: кривая Usn снова на графике (для снимка)
         self._m3_snd_trace(1, TRACE_HOLD)

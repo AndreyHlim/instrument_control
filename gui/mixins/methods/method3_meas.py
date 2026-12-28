@@ -1196,7 +1196,7 @@ class Method3MeasMixin:
         if seq.get('fresh', 0) <= 0:
             return
         if not getattr(state, 'swept', False):
-            return   # опросный кадр: штампуем, но фазам не отдаём
+            return
         seq['fresh'] -= 1
         seq['stamp'] = time.monotonic()   # живой кадр — не затишье
         if seq['phase'] == 'ping':

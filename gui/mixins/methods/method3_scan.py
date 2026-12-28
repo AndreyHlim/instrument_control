@@ -16,7 +16,7 @@ On на время пакета; после скана остаётся в Hold 
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QMessageBox, QTableWidgetItem, QAbstractItemView
+from PyQt6.QtWidgets import QAbstractItemView, QMessageBox, QTableWidgetItem
 
 from constants import ADD_TRACE_MODE, TRACE_HOLD, TRACE_ON
 from gui.mixins.methods.method3 import _CENTER
