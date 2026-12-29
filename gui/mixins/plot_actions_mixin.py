@@ -80,9 +80,22 @@ class PlotActionsMixin:
         return icon
 
     def _on_pausa_toggled(self, checked: bool) -> None:
-        """Переключение паузы кнопкой."""
-        print(f'[PAUSE-BTN] checked={checked}, _paused был {self._paused}')
+        """Переключение паузы кнопкой.
+
+        Снятие с паузы в режиме «Мощность в канале»: если обзор прибора
+        уже 1.2 ширины канала, сразу отправить set_span — иначе первый
+        кадр вернёт узкое окно прибора, область канала вылезет за экран,
+        а вид ещё и «прыгнет» назад после наших локальных растяжений.
+        Источник обзора — label_span: на паузе опрос не пишет в поля,
+        значит в поле лежит приборный спан на момент паузы.
+        """
         self._paused = checked
+        if not checked and getattr(self, '_chpower_mode', False):
+            need = self._chpower_width_hz() * self.CHPOWER_SPAN_MARGIN
+            span = self._freq_text_to_hz(self.label_span)
+            if span is not None and span < need - 1.0:
+                # Уже не на паузе (_paused выше) — _send_cmd безопасен
+                self._send_cmd(f'set_span:{need:.0f}')
 
     def _set_paused(self, paused: bool) -> None:
         """Установить паузу, синхронизировав кнопку без рекурсии."""

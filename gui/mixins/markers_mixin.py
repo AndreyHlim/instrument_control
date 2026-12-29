@@ -7,8 +7,9 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPainter,
                          QPainterPath, QPen)
 from PyQt6.QtWidgets import QGraphicsObject, QMessageBox
 
-from constants import MARKER_TRACES, TRACE_OFF, TRACE_ON
-from gui.styles import (MARKER_LABEL_FONT_SIZE, MARKER_LABEL_H,
+from constants import (CHPOWER_DBMV_OFFSET, CHPOWER_UNIT, MARKER_TRACES,
+                       TRACE_OFF, TRACE_ON)
+from gui.styles import (CHPWR_LEG, MARKER_LABEL_FONT_SIZE, MARKER_LABEL_H,
                         MARKER_LABEL_TIP, MARKER_LABEL_W, MARKER_LABEL_Z,
                         MARKER_LEGEND_COL_GAP, MARKER_LEGEND_OFF_X,
                         MARKER_LEGEND_OFF_Y, MARKER_LINE_WIDTH,
@@ -879,6 +880,90 @@ class MarkersMixin:
             self.tb_mrk_chpower_w.setText(self._format_freq(width))
         return width
 
+    def _chpower_current_span(self) -> float | None:
+        """Текущий обзор: поле Span, а без опроса состояния (пауза,
+        скриншот) — ширина сетки доступных данных, затем видимая
+        область полотна."""
+        span = self._freq_text_to_hz(self.label_span)
+        if span is not None:
+            return span
+        freqs = getattr(self, '_last_freqs', None)
+        if freqs is None or len(freqs) < 2:
+            # Основной кадр пуст — сетка первой доступной доп. трассы
+            for idx in (2, 3):
+                f, _ = self._trace_data_for_peak(idx)
+                if f is not None and len(f) >= 2:
+                    freqs = f
+                    break
+        if freqs is not None and len(freqs) >= 2:
+            return float(abs(freqs[-1] - freqs[0]))
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        if vb is not None:
+            (x_min, x_max), _ = vb.viewRange()
+            if x_min is not None and x_max > x_min:
+                return float(x_max - x_min)
+        return None
+
+    def _chpower_target_freq(self) -> float | None:
+        """Частота, куда встаёт маркер 1 при входе в режим.
+
+        Маркер включён — его текущая частота (окно прокрутится так,
+        чтобы она оказалась в центре: см. _chpower_center_view_on).
+        Маркер выключен — центр ВИДИМОЙ области полотна (п. 2 правил
+        режима: смотрим центр окна, не центр данных). Запасные опоры
+        для ещё не показанного полотна: текущее окно данных прибора,
+        затем центральная частота из поля Center.
+        """
+        entry = self._marker_entries[1]
+        if entry['line'] is not None and entry['line'].isVisible():
+            return entry['freq']
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        if vb is not None:
+            (x_min, x_max), _ = vb.viewRange()
+            if x_min is not None and x_max > x_min:
+                return (x_min + x_max) / 2.0
+        if self._current_x_min is not None \
+                and self._current_x_max is not None \
+                and self._current_x_max > self._current_x_min:
+            return (self._current_x_min + self._current_x_max) / 2.0
+        return self._freq_text_to_hz(self.label_center)
+
+    def _chpower_center_view_on(self, freq: float) -> None:
+        """Прокрутить видимую область так, чтобы freq оказался в центре.
+
+        Масштаб сохраняется: текущая видимая ширина переносится с новым
+        центром. Сработавший при этом sigRangeChanged дойдёт до
+        _markers_view_changed: маркер на hold с frac=0.5 пересчитает
+        частоту в центр нового окна — то есть в freq, состояние
+        самосогласуется без отдельных шагов.
+        """
+        vb = self.plotWidget.getPlotItem().getViewBox()
+        if vb is None:
+            return
+        (x_min, x_max), _ = vb.viewRange()
+        span = x_max - x_min
+        if span <= 0:
+            return
+        vb.setXRange(freq - span / 2.0, freq + span / 2.0, padding=0)
+
+    def _chpower_has_source(self) -> bool:
+        """Есть ли вообще что измерять: живой прибор или хоть один
+        источник данных (основная трасса, Трассы 1/2, снимок экрана).
+
+        Чистое полотно первого запуска (стартовая сетка без данных,
+        прибор не подключён) — измерять не из чего, режим не включается.
+        """
+        if self._trace_worker is not None:
+            return True   # прибор есть — кадры придут
+        freqs = getattr(self, '_last_freqs', None)
+        if freqs is not None and len(freqs) >= 2:
+            return True
+        for idx in (2, 3):
+            f, _ = self._trace_data_for_peak(idx)
+            if f is not None and len(f) >= 2:
+                return True
+        return False
+
     def _chpower_confirm_text(self, width: float,
                               new_span: float | None) -> str:
         """Текст подтверждения входа в режим."""
@@ -916,14 +1001,28 @@ class MarkersMixin:
     def _enter_chpower_mode(self) -> None:
         """Вход в режим (после подтверждения оператора).
 
-        Порядок: ширина → подтверждение → маркер 2 гасится → маркер 1
-        в центр (центральная частота прибора, если был выключен; центр
-        видимой области, если уже включён) → hold → проверка обзора
-        (≤1.2·W → set_span) → область на полотне → блокировка → легенда.
+        Порядок: источник данных → ширина → подтверждение → флаг режима
+        (РАНЬШЕ изменений вида: _on_x_range_changed обязан уже видеть
+        режим, иначе прокрутка при входе сняла бы паузу) → маркер 2
+        гасится → цель маркера 1 → frac и hold ДО перемещения →
+        перемещение → активация → обзор (≥1.2·W) → область → блокировка
+        → легенда.
+
+        Пауза: приборные команды (set_cf/set_span) на паузе не шлются —
+        они сняли бы паузу через _user_send. Вместо них вид растягивается
+        до 1.2·W локально; снятие с паузы — только кнопкой but_pausa.
         """
         width = self._chpower_width_hz()
 
-        span = self._freq_text_to_hz(self.label_span)
+        if not self._chpower_has_source():
+            self.but_mrk_chpower.setChecked(False)
+            QMessageBox.information(
+                self, 'Мощность в канале',
+                'Нет данных для измерения: подключите анализатор '
+                'или загрузите данные экрана.')
+            return
+
+        span = self._chpower_current_span()
         new_span = None
         if span is None or span < self.CHPOWER_SPAN_MARGIN * width:
             new_span = self.CHPOWER_SPAN_MARGIN * width
@@ -936,6 +1035,9 @@ class MarkersMixin:
             self.but_mrk_chpower.setChecked(False)
             return
 
+        self._chpower_mode = True
+        paused = getattr(self, '_paused', False)
+
         entry = self._marker_entries[1]
         was_on = (entry['line'] is not None
                   and entry['line'].isVisible())
@@ -947,30 +1049,17 @@ class MarkersMixin:
             other['label'].setVisible(False)
         self._marker_btns[2].setChecked(False)
 
-        if was_on:
-            vb = self.plotWidget.getPlotItem().getViewBox()
-            (x_min, x_max), _ = vb.viewRange()
-            entry['freq'] = (x_min + x_max) / 2.0
-        else:
-            center = self._freq_text_to_hz(self.label_center)
-            if center is None:
-                self.but_mrk_chpower.setChecked(False)
-                QMessageBox.warning(
-                    self, 'Мощность в канале',
-                    'Не определена центральная частота — задайте Center '
-                    'или подключите прибор.')
-                return
-            entry['freq'] = center
-            if entry['line'] is None:
-                self._create_marker_item(1)
-            entry['line'].setVisible(True)
-            entry['label'].setVisible(True)
+        target = self._chpower_target_freq()
+        if target is None:
+            self._chpower_mode = False
+            self.but_mrk_chpower.setChecked(False)
+            QMessageBox.warning(
+                self, 'Мощность в канале',
+                'Не определена центральная частота — подключите прибор, '
+                'загрузите данные экрана или задайте Center.')
+            return
 
-        # Активность маркера 1: кнопка и контролы синхронизируются
-        if self._marker_active != 1:
-            self._marker_btns[1].setChecked(True)
-            self._activate_marker(1)
-
+        # frac сразу: hold будет держать маркер в центре видимой области
         entry['frac'] = 0.5
         self._chpower_prev_hold = entry['hold']
         entry['hold'] = True
@@ -979,12 +1068,37 @@ class MarkersMixin:
         # двигал бы маркер с центра экрана
         self._disable_autopeak(1)
 
-        if new_span is not None:
-            self._send_cmd(f'set_span:{new_span:.0f}')
+        if was_on:
+            # Точка правды: частота, линия, ярлычок и легенда — вместе
+            self._move_marker_to(1, target)
+            # Прокрутить данные: частота маркера — в центр окна
+            self._chpower_center_view_on(target)
+            if self._trace_worker is not None and not paused:
+                # Живой прибор: центр его обзора следует за маркером
+                self._send_cmd(f'set_cf:{target:.0f}')
+        else:
+            entry['freq'] = target
+            if entry['line'] is None:
+                self._create_marker_item(1)   # внутри — _place_marker_line
+            entry['line'].setVisible(True)
+            entry['label'].setVisible(True)
+            self._place_marker_line(1)
+            self._update_markers_legend()
+        if self._marker_active != 1:
+            self._marker_btns[1].setChecked(True)
+            self._activate_marker(1)
 
-        self._chpower_mode = True
+        if new_span is not None:
+            # Вид растягивается всегда — канал сразу виден целиком и на
+            # офлайне; прибору команда уходит только на живом и не на паузе
+            vb = self.plotWidget.getPlotItem().getViewBox()
+            vb.setXRange(target - new_span / 2, target + new_span / 2,
+                         padding=0)
+            if self._trace_worker is not None and not paused:
+                self._send_cmd(f'set_span:{new_span:.0f}')
+
         region = pg.LinearRegionItem(
-            values=[entry['freq'] - width / 2, entry['freq'] + width / 2],
+            values=[target - width / 2, target + width / 2],
             orientation='vertical', movable=False, span=(0, 1),
             brush=Style.chpower_region_brush(),
             hoverBrush=Style.chpower_region_brush(),
@@ -1044,9 +1158,9 @@ class MarkersMixin:
     def _on_chpower_width_changed(self, hz: float | None) -> None:
         """Коммит ширины канала (freq_accepted поля).
 
-        В режиме — проверка обзора (сузили канал так, что обзор стал
-        уже 1.2·W → set_span прибору) и пересчёт области: иначе оператор
-        получил бы невалидное измерение без предупреждения. Вне режима —
+        В режиме: обзор не уже 1.2·W — живому прибору уходит set_span,
+        на паузе/офлайн видимая область растягивается локально (set_span
+        снял бы паузу), область и легенда пересчитываются. Вне режима —
         только приведение текста поля к формату.
         """
         if hz is None or hz <= 0:
@@ -1056,9 +1170,16 @@ class MarkersMixin:
         self.tb_mrk_chpower_w.setText(self._format_freq(hz))
         if not self._chpower_mode:
             return
-        span = self._freq_text_to_hz(self.label_span)
-        if span is not None and span < self.CHPOWER_SPAN_MARGIN * hz:
-            self._send_cmd(f'set_span:{self.CHPOWER_SPAN_MARGIN * hz:.0f}')
+        span = self._chpower_current_span()
+        need = self.CHPOWER_SPAN_MARGIN * hz
+        if span is not None and span < need:
+            if getattr(self, '_paused', False) or self._trace_worker is None:
+                vb = self.plotWidget.getPlotItem().getViewBox()
+                center = self._marker_entries[1]['freq'] or span / 2.0
+                vb.setXRange(center - need / 2, center + need / 2,
+                             padding=0)
+            else:
+                self._send_cmd(f'set_span:{need:.0f}')
         self._update_chpower_region()
         self._update_markers_legend()
 
@@ -1069,8 +1190,9 @@ class MarkersMixin:
         видимой трассе: основная (при включённой видимости), Трасса 1/2
         (при режиме On). Трасса маркера из комбобокса в режиме
         игнорируется — он заблокирован, показываются все видимые.
-        Размерность фиксированная «дБм»: канал — интеграл мощности,
-        конверсия в единицы амплитуды окна на этом шаге не делается.
+        Размерность фиксированная «дБмкВ относительно 50 Ом (+107 дБ от дБм)»:
+        канал — интеграл мощности, конверсия в единицы амплитуды окна
+        на этом шаге не делается.
         """
         name_it = getattr(self, '_markers_legend_name', None)
         if name_it is None:
@@ -1111,11 +1233,14 @@ class MarkersMixin:
         lines_name = ['<span style="color:'
                       f'{Style.MARKER_COLOR_1};">Мrk_1:</span>']
         lines_val = [f'<span style="color:{Style.MARKER_COLOR_1};">'
-                     f'{self._format_freq(freq)}</span>']
+                     f'{self._format_freq(freq)}</span>',
+                     f'<span style="color:{CHPWR_LEG};">Канал: '
+                     f'{self._format_freq(width)}</span>']
         for color, p in rows:
             lines_name.append('')
             lines_val.append(self._legend_value_html_text(
-                f'{p:.1f} дБм', color))
+                f'ChPwr: {p + CHPOWER_DBMV_OFFSET:.1f} {CHPOWER_UNIT}',
+                color))
 
         name_it.textItem.setHtml('<br>'.join(lines_name))
         val_it.textItem.setHtml('<br>'.join(lines_val))
@@ -1128,12 +1253,44 @@ class MarkersMixin:
 
     def _channel_power_dbm(self, levels, freqs, center_hz: float,
                            width_hz: float) -> float | None:
-        """Мощность в канале шириной width_hz по трассе — ЗАГЛУШКА.
+        """Полная мощность в канале шириной width_hz, дБм.
 
-        Этап 1 реализации: возвращает 0.0 дБм, контракт вызова уже
-        финальный (levels/freqs трассы, центр канала, ширина). Позже
-        здесь встанет интеграл линейных мощностей бинов канала
-        (10·lg(mean(10**(lv/10)) · Δf / W)); детекторы трасс на этом
-        этапе не учитываются — отвечает оператор.
+        P_ch = Σ p_i·(w_i/df), где p_i = 10^(lv_i/10) мВт — мощность
+        бина (в полосе шага сетки df), w_i — перекрытие бина с каналом
+        в герцах (краевые бины учитываются дробно). Нормировка на df,
+        а не на ширину канала: расширенный канал собирает больше бинов —
+        шум растёт на 10·lg(W2/W1), одиночный тон остаётся на месте,
+        как в штатном измерении Channel Power анализаторов.
+
+        None: данных нет/несогласованы; канал не пересекает данных;
+        внутри канала NaN после _clean_levels. Выход канала за сетку
+        не более чем на бин — вклад за краем нулевой, отказ только
+        при дефиците больше бина.
         """
-        return 0.0
+        if freqs is None or levels is None or len(freqs) != len(levels):
+            return None
+        if len(freqs) < 2 or width_hz <= 0:
+            return None
+        fa = np.asarray(freqs, dtype=float)
+        la = np.asarray(levels, dtype=float)
+        if fa[0] > fa[-1]:
+            fa, la = fa[::-1], la[::-1]
+        df = fa[1] - fa[0]
+        if df <= 0:
+            return None
+        lo = center_hz - width_hz / 2.0
+        hi = center_hz + width_hz / 2.0
+
+        w = np.minimum(fa + df / 2.0, hi) - np.maximum(fa - df / 2.0, lo)
+        mask = w > 0.0
+        if not mask.any():
+            return None
+        if np.isnan(la[mask]).any():
+            return None
+        covered = float(w[mask].sum())
+        if covered < width_hz - df:
+            return None
+        ch_mw = float(np.sum(10.0 ** (la[mask] / 10.0) * w[mask])) / df
+        if ch_mw <= 0:
+            return None
+        return 10.0 * np.log10(ch_mw)

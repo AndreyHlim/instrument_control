@@ -264,14 +264,65 @@ class PlotMixin:
         for i, line in enumerate(self._vgrid_lines):
             line.setPos(x_min + (i + 1) * x_step)
 
+    def _chpower_clamp_range(self, x_min: float, x_max: float):
+        """Видимая область не уже 1.2·W в режиме «Мощность в канале».
+
+        Зум «внутрь» мышью останавливается на минимальном обзоре; центр
+        зажатого окна — центр текущего видимого окна (маркер на hold
+        с frac=0.5 последует за ним). Допуск 1 Гц — от плавающей точки,
+        чтобы зажатый диапазон не зациклил пересчёт.
+
+        Returns:
+            (x_min, x_max, clamped) — возможно, скорректированная область.
+        """
+        if not getattr(self, '_chpower_mode', False):
+            return x_min, x_max, False
+        min_span = self._chpower_width_hz() * self.CHPOWER_SPAN_MARGIN
+        span = x_max - x_min
+        if span >= min_span - 1.0:
+            return x_min, x_max, False
+        center = (x_min + x_max) / 2.0
+        return center - min_span / 2, center + min_span / 2, True
+
     def _on_x_range_changed(self, viewbox, ranges) -> None:
-        """Срабатывает при перетаскивании/зуме оси X мышкой."""
+        """Срабатывает при перетаскивании/зуме оси X мышкой.
+
+        Режим «Мощность в канале»: обзор зажимается снизу на 1.2·W;
+        на паузе мышь работает только по виду — паузу не снимает и
+        прибор не перестраивает (снятие с паузы — кнопкой but_pausa).
+        """
         if self._updating_from_state:
             return
+        x_min, x_max = ranges[0][0], ranges[0][1]
+
+        if getattr(self, '_chpower_mode', False):
+            x_min, x_max, clamped = self._chpower_clamp_range(x_min, x_max)
+            if clamped:
+                # Перезадать окно: повторный сигнал придёт под гардом
+                # _updating_from_state, поэтому обновления — здесь же
+                vb = self.plotWidget.getPlotItem().getViewBox()
+                self._updating_from_state = True
+                vb.setXRange(x_min, x_max, padding=0)
+                self._updating_from_state = False
+                self._update_x_grid(x_min, x_max)
+                self._update_info_labels(x_min, x_max)
+                self._markers_view_changed(x_min, x_max)
+                if not getattr(self, '_paused', False):
+                    # Живой прибор: его обзор следует за зажатым окном
+                    self._pending_x_range = (x_min, x_max)
+                    self._x_debounce.start()
+                return
+            if getattr(self, '_paused', False):
+                # Пауза в режиме: только прокрутка вида по данным,
+                # без снятия паузы и приборных команд
+                self._update_x_grid(x_min, x_max)
+                self._update_info_labels(x_min, x_max)
+                self._markers_view_changed(x_min, x_max)
+                return
+            # Не на паузе — обычный путь: прибор следует за окном
+
         if getattr(self, '_paused', False):
             self._ensure_unpaused()
-        x_range = ranges[0]
-        x_min, x_max = x_range[0], x_range[1]
         self._pending_x_range = (x_min, x_max)
         self._x_debounce.start()
 
@@ -436,6 +487,14 @@ class PlotMixin:
             не запущен. Слишком малый span (<= 0) отбрасывается.
         """
         if self._pending_x_range is None or self._trace_worker is None:
+            return
+        # Дебаунс мог стартовать в последней миллисекунде до паузы:
+        # в режиме «Мощность в канале» на паузе прибор не трогаем
+        if (
+            getattr(self, '_paused', False)
+            and getattr(self, '_chpower_mode', False)
+        ):
+            self._pending_x_range = None
             return
         x_min, x_max = self._pending_x_range
         self._pending_x_range = None
@@ -732,3 +791,8 @@ class PlotMixin:
             self._update_info_labels(x_min, x_max)
         finally:
             self._updating_from_state = False
+        if getattr(self, '_chpower_mode', False):
+            need = self._chpower_width_hz() * self.CHPOWER_SPAN_MARGIN
+            if (x_max - x_min) < need - 1.0:
+                center = (x_min + x_max) / 2.0
+                vb.setXRange(center - need / 2, center + need / 2, padding=0)

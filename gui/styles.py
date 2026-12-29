@@ -42,6 +42,7 @@ _COLORS_LIGHT = {
     'marker_2': '#00a0a0',          # маркер М2
     'marker_label_text': '#ffffff',  # текст ярлычка маркера
     'chpower_region': '#9ed2ff',    # область при маркере, измеряющем мощность
+    'chpwr_legend': "#2f5d8a",
     'wf_marker': "#ff5100",    # линия на водопаде
     # --- таблица результатов ---
     'm1_row_highlight': '#fff9c4',  # подсветка измеряемой строки таблицы
@@ -77,7 +78,8 @@ _COLORS_DARK = {
     'marker_1': '#d95fd9',          # фиолетовый чуть светлее
     'marker_2': '#2fc4c4',          # бирюзовый чуть светлее
     'marker_label_text': '#ffffff',  # ярлык с цветной заливкой — белый ок
-    'chpower_region': '#2f5d8a',    # область при маркере, измеряющем мощность
+    'chpower_region': _COLORS_LIGHT['chpwr_legend'],    # канл измеряемой PWR
+    'chpwr_legend': _COLORS_LIGHT['chpower_region'],
     'wf_marker': _COLORS_LIGHT['wf_marker'],
     # --- таблица результатов ---
     'm1_row_highlight': '#4a4426',  # тёмная горчица вместо светлой #fff9c4
@@ -107,6 +109,7 @@ SELECT_COLOR_BG = C['select_bg']            # выделение текста/э
 CTRL_ALERT_COLOR = C['plot_errors']         # сигнал (дефолтная рабочая папка)
 SOUND_ON_BG = C['sound_on_bg']              # кнопка Вкл генератора: включено
 CHPOWER_REGION_COLOR = C['chpower_region']  # область "мощность в канале"
+CHPWR_LEG = C['chpwr_legend']
 
 # --- Геометрия: кнопки панелей, отступы, высоты осей --------------------
 

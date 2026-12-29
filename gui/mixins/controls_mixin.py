@@ -174,23 +174,36 @@ class ControlsMixin:
         unit = parts[1] if len(parts) > 1 else 'Гц'
         return value * FREQ_DIM.get(unit, 1.0)
 
+    def _chpower_span_floor(self, span_hz: float) -> float:
+        """Минимальный обзор в режиме «Мощность в канале»: 1.2·W.
+
+        Зажим применяется только к явным пользовательским командам
+        смены спана: через _send_cmd ходят и прогоны методов —
+        их узкие окна развёртки зажимать нельзя.
+        """
+        if getattr(self, '_chpower_mode', False):
+            need = self._chpower_width_hz() * self.CHPOWER_SPAN_MARGIN
+            if span_hz < need:
+                return need
+        return span_hz
+
     def on_span_set_stepcf(self) -> None:
         """Установить span равным шагу CF (значение из поля CF Step)."""
         val = self._freq_text_to_hz(self.tb_cfstep)
         if val is not None and val > 0:
-            self._send_cmd(f'set_span:{val:.0f}')
+            self._send_cmd(f'set_span:{self._chpower_span_floor(val):.0f}')
 
     def on_span_half(self) -> None:
         """Уменьшить span вдвое."""
         val = self._freq_text_to_hz(self.label_span)
         if val is not None and val > 0:
-            self._send_cmd(f'set_span:{val / 2:.0f}')
+            self._send_cmd(f'set_span:{self._chpower_span_floor(val / 2):.0f}')
 
     def on_span_double(self) -> None:
         """Увеличить span вдвое."""
         val = self._freq_text_to_hz(self.label_span)
         if val is not None and val > 0:
-            self._send_cmd(f'set_span:{val * 2:.0f}')
+            self._send_cmd(f'set_span:{self._chpower_span_floor(val * 2):.0f}')
 
     def on_stepcf_set_span(self) -> None:
         """Установить шаг CF равным текущему span."""
