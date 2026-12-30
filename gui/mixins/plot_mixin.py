@@ -45,6 +45,8 @@ class PlotMixin:
     # Стартовый экран до подключения прибора
     START_X_MIN, START_X_MAX = 750*1e6, 1.25*1e9    # Гц: 0.75…1.25 ГГц
     START_REFLEVEL, START_RANGE = -50, 100.0    # дБ
+    # Толщина линий трасс в полноэкранном режиме: множитель к базовой
+    FS_LINE_WIDTH_FACTOR = 2.5
 
     def settings_plot(self) -> None:
         """Настроить график и создать вспомогательные элементы.
@@ -62,6 +64,7 @@ class PlotMixin:
         """
         # Видимость основной трассы — чисто GUI, прибору ничего не шлём
         self._main_visible: bool = True
+        self._fs_scale: float = 1.0
 
         # Фон полотна
         self.plotWidget.setBackground(plot_background_color())
@@ -207,6 +210,43 @@ class PlotMixin:
         self._frame_overlay.setGeometry(self.plotWidget.rect())
         self._frame_overlay.raise_()
         self.plotWidget.installEventFilter(self)
+
+    def _fs_apply_line_width(self, scale: float) -> None:
+        """Масштабировать толщину линий всех трасс на полотне.
+
+        Реестр _fs_pen_widths хранит исходную ширину каждого PlotDataItem:
+        первый вход в полноэкран фиксирует базу, выход возвращает её.
+        Новые кривые (включённая в полноэкране доп. трасса) регистрируются
+        при первом проходе — их база берётся из их же пера на момент
+        появления, после чего перо пересчитывается текущим масштабом.
+        """
+        reg = getattr(self, '_fs_pen_widths', None)
+        if reg is None:
+            reg = {}
+            self._fs_pen_widths = reg
+        self._fs_scale = scale
+        for item in self.plotWidget.listDataItems():
+            # Перо живёт в opts: у PlotDataItem там исходный аргумент
+            # plot() (мог быть объектом стиля), у вложенного
+            # PlotCurveItem — приведённый QPen (его setPen всегда
+            # делает mkPen-конвертацию). Читаем сначала кривую, потом
+            # обёртку; неприводимое — пропускаем, не роняя цикл.
+            curve = getattr(item, 'curve', None)
+            src = curve.opts.get('pen') if curve is not None else None
+            if src is None:
+                src = item.opts.get('pen')
+            if src is None:
+                continue
+            try:
+                pen = src if isinstance(src, QPen) else pg.mkPen(src)
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if item not in reg:
+                base = pen.widthF()
+                reg[item] = base if base > 0 else 1.0
+            new_pen = QPen(pen)
+            new_pen.setWidthF(max(1.0, reg[item] * scale))
+            item.setPen(new_pen)
 
     def _reposition_labels(self) -> None:
         """Метки в пикселях: при изменении геометрии окна перепривязать."""
@@ -673,6 +713,10 @@ class PlotMixin:
         # Накопительные трассы (AccTracesMixin)
         if hasattr(self, '_acc_traces'):
             self._update_acc_traces(state)
+        # Полноэкранный масштаб линий: догнать кривые, созданные
+        # уже в полноэкране (вкл. трассы через панель главного окна)
+        if getattr(self, '_fs_scale', 1.0) != 1.0:
+            self._fs_apply_line_width(self._fs_scale)
         # Полосы «Линии» во время скана едут за пиком трассы
         # в конце update_state, блок полос «Линии»:
         if getattr(self, '_m3', None) is not None \

@@ -5,7 +5,7 @@ import re
 import numpy as np
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QIcon, QPixmap
-from PyQt6.QtWidgets import (QFileDialog, QMessageBox, QToolButton,
+from PyQt6.QtWidgets import (QDialog, QFileDialog, QMessageBox, QToolButton,
                              QVBoxLayout, QWidget)
 
 from constants import (ADD_TRACE_MODE, DETECTORS_FSVA_REV, MARKER_TRACES,
@@ -24,6 +24,8 @@ class PlotActionsMixin:
     """
 
     ACTIONS = (
+        ('but_fullscreen', 'full_screen.png',
+         'Развернуть график на весь экран (возврат — закрыть окно)'),
         ('but_screen', 'screen.png', 'Сохранить график в PNG'),
         ('but_export_file', 'to_txt.png', 'Экспорт трассы в TXT/JSON'),
         ('but_open_screen_data', 'open_screen.png', 'Открыть данные экрана'),
@@ -45,6 +47,7 @@ class PlotActionsMixin:
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(COL_SPACING)
         self._paused = False
+        self._fs_dialog: QDialog | None = None
 
         self._plot_action_btns = {}
         for name, icon_file, tip in self.ACTIONS:
@@ -737,3 +740,47 @@ class PlotActionsMixin:
         payload = self._build_json_payload(d)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(payload, f, ensure_ascii=False, indent=1)
+
+    def _but_fullscreen_clicked(self) -> None:
+        """Вход в полноэкранный режим графика.
+
+        Тот же виджет переезжает в отдельное окно QDialog — копия не
+        делается, вся сцена (маркеры, область канала, легенды) и поток
+        кадров остаются живыми и идентичными. Обратный путь — закрытие
+        окна: Esc или крестик (кнопка в полноэкране скрыта).
+        """
+        if self._fs_dialog is not None:
+            # Страховка: кнопка в полноэкране скрыта, но если состояние
+            # рассинхронизировалось — сначала вернуть виджет на место
+            self._exit_fullscreen()
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle('График')
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(0, 0, 0, 0)
+        # addWidget сам убирает plotWidget из layout_mid и меняет родителя
+        lay.addWidget(self.plotWidget)
+        dlg.finished.connect(self._exit_fullscreen)
+        self._fs_dialog = dlg
+        self._plot_action_btns['but_fullscreen'].setVisible(False)
+        dlg.showFullScreen()
+        self._fs_apply_line_width(self.FS_LINE_WIDTH_FACTOR)
+        # Колонка кнопок и рамка — дети plotWidget, их геометрию
+        # пересчитает eventFilter по Resize; singleShot — для первого
+        # прохода, как при старте приложения
+        QTimer.singleShot(0, self._place_plot_actions_col)
+
+    def _exit_fullscreen(self) -> None:
+        """Вернуть график в главный window: тот же слот layout_mid,
+        тот же индекс 1 (между widget_4 и widget_6)."""
+        dlg = self._fs_dialog
+        if dlg is None:
+            return
+        self._fs_dialog = None
+        dlg.finished.disconnect(self._exit_fullscreen)
+        # insertWidget репарентит виджет обратно в widget_2
+        self.layout_mid.insertWidget(1, self.plotWidget)
+        dlg.deleteLater()
+        self._plot_action_btns['but_fullscreen'].setVisible(True)
+        self._fs_apply_line_width(1.0)
+        QTimer.singleShot(0, self._place_plot_actions_col)
